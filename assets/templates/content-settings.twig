@@ -1,0 +1,25 @@
+{# The Settings screen: a link back to the booking page, the heading, then
+   one card per setting. Moved from Desk Reservations' own
+   content-settings.twig (1.16.0), es_dr_ renamed to es_sp_ and its copy
+   pointed at Spaces. Autoescaped: every value here is plain text. #}
+<div class="es_sp_page es_sp_admin_page es_sp_settings">
+    <a class="es_sp_backlink" href="{{ index_href }}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Spaces</a>
+    <h1>Settings</h1>
+
+    <div class="es_sp_generator">
+        <form method="post" action="{{ action }}">
+            {{ csrf_field }}
+            <input type="hidden" name="useclass" value="Spaces">
+            <input type="hidden" name="usemethod" value="save_settings">
+            <div class="form-group">
+                <label for="es_sp_calendar_id">Google Calendar for desk bookings</label>
+                <input type="text" class="form-control" id="es_sp_calendar_id" name="calendar_id" maxlength="255"
+                       value="{{ calendar_id }}"{% if calendar_hint %} placeholder="{{ calendar_hint }}"{% endif %}
+                       aria-describedby="es_sp_calendar_help">
+                <p id="es_sp_calendar_help" class="es_sp_generator_note">Each desk booking is copied to this Google calendar as an all-day event. Leave it blank for no calendar events.{% if calendar_hint %} This site's config file names a calendar, which is used while this field is blank.{% endif %}</p>
+                <p class="es_sp_generator_note">Find a calendar's id in Google Calendar: open the calendar's own Settings, then Integrate calendar, and copy the Calendar ID. It is checked against Google when you save it here.</p>
+            </div>
+            <button type="submit" class="btn btn-primary">Save</button>
+        </form>
+    </div>
+</div>
