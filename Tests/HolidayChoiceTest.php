@@ -41,6 +41,9 @@ final class HolidayChoiceTest extends TestCase
     private function reportFrom(array $post): string
     {
         $core = $this->createStub(Core::class);
+        //clear_holiday() builds DeskBookings over $core->db (Task 5)
+        $core->db     = $this->db;
+        $core->config = $this->core->config;
         $report = null;
         $core->method('post_save_action')->willReturnCallback(function ($ok, $error) use (&$report): void {
             $report = $ok ?? $error;

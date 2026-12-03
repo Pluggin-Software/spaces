@@ -10,6 +10,7 @@ use estuaries\Modules;
 use estuaries\ModulesInterface;
 use estuaries\Settings;
 use estuaries\Templater;
+use estuaries\UsersExternal;
 
 /**
  * Spaces: desks and rooms in one module, on a floor plan, with off-site
@@ -20,7 +21,8 @@ use estuaries\Templater;
  * Built up task by task (Task 1: the constructor, every ModulesInterface
  * stub, and an empty request surface; Task 2: Access, Inventory and the
  * Manage screen; Task 3: holidays and the standard holiday generator;
- * Task 4: the calendar seam and the Settings screen).
+ * Task 4: the calendar seam and the Settings screen; Task 5: desk
+ * bookings — the rules, the first-come claim, cancel and the holiday wipe).
  * REQUEST_METHODS only ever grows — every later task that adds a handler
  * extends it and gives that handler its own sign-in/role check (root
  * CLAUDE.md, "POST handling"; global-constraints.md, "The request
@@ -35,7 +37,9 @@ class Spaces extends Modules implements ModulesInterface
     /*
      * generate_standard_holidays is the Holidays admin screen's generator
      * form (Concerns\HolidayScreens); save_settings is the Settings
-     * screen's save, below. Both make their own admin check. Every later
+     * screen's save, below. Both make their own admin check.
+     * add_desk_booking is a click on a desk (book it, or give it up); it
+     * checks may_use() and, to book, may_book() for itself. Every later
      * task that adds a handler extends this list and gives it its own
      * sign-in/role check (root CLAUDE.md, "POST handling";
      * global-constraints.md, "The request surface").
@@ -43,6 +47,7 @@ class Spaces extends Modules implements ModulesInterface
     public const REQUEST_METHODS = [
         'generate_standard_holidays',
         'save_settings',
+        'add_desk_booking',
     ];
 
     /*
@@ -91,6 +96,12 @@ class Spaces extends Modules implements ModulesInterface
     private ?Access $access_cached = null;
 
     private ?Inventory $inventory_cached = null;
+
+    /** A test's guest lookup (a stub), set directly; never set on a real request. */
+    public ?UsersExternal $users_external_override = null;
+
+    /** The week the page is showing, as posted with a click; 0 when it said nothing. */
+    private int $answer_week = 0;
 
     /**
      * Follows Desk Reservations' constructor exactly (parent, module_links,
@@ -226,6 +237,23 @@ class Spaces extends Modules implements ModulesInterface
     }
 
     /**
+     * Desk days: the rules, the claim, cancel (DeskBookings), over this
+     * request's calendar and the desk calendar. Not cached, like
+     * calendar(): a test that changes the calendar setting mid-test gets
+     * it on the next call.
+     */
+    protected function desk_bookings(): DeskBookings
+    {
+        return new DeskBookings($this->core, $this->calendar(), $this->inventory(), new Holidays($this->db), $this->desk_calendar_id());
+    }
+
+    /** Guests (users_external rows): found or made by name and email. */
+    protected function users_external(): UsersExternal
+    {
+        return $this->users_external_override ?? new UsersExternal($this->core, [], [], []);
+    }
+
+    /**
      * Where desk bookings reach Google (Task 5's DeskBookings) and where
      * the Settings screen checks an id before saving it, below. Not
      * cached, unlike access()/inventory() — GoogleCalendar's own
@@ -347,6 +375,254 @@ class Spaces extends Modules implements ModulesInterface
         $this->core->post_save_action($message, null, $this->links['settings'] ?? '/');
 
         return true;
+    }
+
+    /**
+     * A click on a desk: book it for the day, or (add_reservation empty)
+     * give up the booking held on it. Moved line for line from Desk
+     * Reservations' add_room_reservation(); the posted desk is spaces_id.
+     *
+     * Anyone who may use Spaces may book or cancel for a colleague — that
+     * is what the "Who is this reservation for?" picker is for, by
+     * decision 2026-10-16 — so the gate is may_use(), then may_book() for
+     * the desk itself. The constructor's authenticator_roles_redirect() is
+     * not one: on an ajax post it sets a 401 header and returns. Every
+     * answer is JSON, which is what the page reads: booking_answer(),
+     * need_hours (off-site that day: when will they be at the desk?) or
+     * signed_out.
+     */
+    public function add_desk_booking($get = [], $post = []): string
+    {
+        if (!$this->access()->may_use()) {
+            return $this->json(['signed_out' => $this->login_prompt()]);
+        }
+
+        $post = $this->default_to_me($post);
+        $this->answer_week = max(0, (int) ($post['week_start'] ?? 0));
+
+        $me = $this->access()->me();
+        $post['submitter_user_id'] = $me;
+        $post['users_external_id'] = null;
+        $posted['type'] = null;
+        $posted['id'] = null;
+        $posted['spaces_id'] = $post['spaces_id'] ?? null;
+        $posted['user_id'] = $post['user_id'] ?? null;
+
+        if (isset($post['user_other_email']) && trim((string) $post['user_other_email']) !== '') {
+            $extuser = $this->users_external()->process($post['user_other_name'] ?? '', trim((string) $post['user_other_email']));
+            $post['users_external_id'] = (int) ($extuser['users_external_id'] ?? 0) ?: null;
+            $post['user_id'] = null;
+            $posted['user_other_email'] = $post['user_other_email'];
+            $posted['users_external_id'] = $post['users_external_id'];
+        } else {
+            $posted['user_id'] = $post['user_id'];
+        }
+
+        $who = [
+            'user_id'           => $post['user_id'] !== null ? (int) $post['user_id'] : null,
+            'users_external_id' => $post['users_external_id'],
+        ];
+
+        //Any row by id, removed or not, so a booking on a desk an admin has
+        //since removed can still be given up (the strip's Cancel); booking
+        //one is refused below ("That desk is no longer in use.").
+        $this_desk = $this->inventory()->get((int) ($post['spaces_id'] ?? 0));
+        if ($this_desk === null || ($this_desk['kind'] ?? '') !== 'desk') {
+            //A stale tab: the page re-polls and holds desk ids from whenever
+            //it was last rendered.
+            return $this->booking_answer(
+                ['text' => 'That desk could not be found. Reload the page and try again.', 'type' => 'error'], $posted, null);
+        }
+
+        $date = (string) ($post['date'] ?? '');
+        $parsed = \DateTime::createFromFormat('!Y-m-d', $date);
+
+        //The page greys out past days; nothing stopped a request from
+        //booking or canceling one anyway. History stays as it happened.
+        if (!$parsed || $parsed->format('Y-m-d') !== $date || $date < date('Y-m-d')) {
+            return $this->booking_answer(
+                ['text' => 'That day has passed, so its bookings can no longer be changed.', 'type' => 'error'], $posted, $parsed ? $date : null);
+        }
+
+        $want_add = isset($post['add_reservation']) && $post['add_reservation'] <> '';
+        $clicked  = (int) $this_desk['spaces_id'];
+        $bookings = $this->desk_bookings();
+
+        //this person's bookings for the day, before anything changes
+        $mine = $bookings->for_person_on($date, $who);
+        $holding_this = array_values(array_filter($mine, fn ($r) => (int) $r['spaces_id'] === $clicked));
+
+        if (!$want_add) {
+            //A click on a desk you hold gives it up.
+            $removal_failed = false;
+            foreach ($holding_this as $rs) {
+                if (!$bookings->cancel((int) $rs['spaces_bookings_id'])) {
+                    $removal_failed = true;
+                }
+            }
+
+            if ($removal_failed) {
+                $message = ['text' => 'Reservation Not Removed: the desk calendar did not respond. Try again in a minute.', 'type' => 'error'];
+            } elseif ($holding_this) {
+                $message = ['text' => 'Reservation Removed', 'type' => 'success'];
+                //no desk left that day: an off-site entry keeps its place, loses its hours
+                if (!$post['users_external_id'] && count($mine) === count($holding_this)) {
+                    (new OffSite($this->db))->set_desk_hours((int) $post['user_id'], $date, null, null);
+                }
+            } else {
+                $message = ['text' => 'That booking had already been removed.', 'type' => 'info'];
+            }
+
+            return $this->booking_answer($message, $posted, $date);
+        }
+
+        //A stale screen can offer a desk they already hold. Nothing to do.
+        if ($holding_this) {
+            return $this->booking_answer(
+                ['text' => 'That desk is already booked for them.', 'type' => 'info'], $this->posted_for($post, $posted), $date);
+        }
+
+        //A desk limited to roles the booker does not hold.
+        if (!$this->access()->may_book($this_desk)) {
+            return $this->booking_answer(['text' => "That desk isn't one you can book.", 'type' => 'error'], $posted, $date);
+        }
+
+        //Every rule the page applies by greying a desk out, applied here,
+        //before anything is touched — so a refusal changes nothing.
+        if ($refusal = $bookings->refusal($this_desk, $who, $date)) {
+            return $this->booking_answer(['text' => $refusal, 'type' => 'error'], $posted, $date);
+        }
+
+        //Off-site that day too (Desk Reservations 1.14.0): they say when
+        //they will be at the desk before anything is claimed. Staff only; a
+        //guest is never off-site.
+        $hours = null;
+        if (!$post['users_external_id'] && (int) $post['user_id'] > 0
+            && ($away = (new OffSite($this->db))->entry((int) $post['user_id'], $date))) {
+            $sent = isset($post['desk_from']) || isset($post['desk_to']);
+
+            //Moving desks, or taking the second desk of a whole office, on a
+            //day they are already off-site: hours are saved only while a desk
+            //is held that day, so a saved pair means they already answered
+            //this. Keep them rather than re-asking (Kevin, 2026-11-20).
+            //Posted hours still win over saved ones.
+            if (!$sent && $away['desk_from'] && $away['desk_to']) {
+                $hours = [$away['desk_from'], $away['desk_to']];
+            } else {
+                $problem = OffSite::hours_problem($post['desk_from'] ?? null, $post['desk_to'] ?? null);
+                if ($problem !== null) {
+                    return $this->json(['need_hours' => Templater::fill_template($this->module_path . '/assets/templates/offsite-hours.twig', null, [
+                        'spaces_id' => $clicked,
+                        'desk'      => Inventory::label($this_desk),
+                        'date'      => $date,
+                        'long'      => date('l, F j', strtotime($date)),
+                        'where'     => $away['location'],
+                        'is_me'     => (int) $post['user_id'] === $me,
+                        'name'      => $bookings->person_name((int) $post['user_id']),
+                        'desk_from' => OffSite::time_value($post['desk_from'] ?? null) ?? OffSite::DEFAULT_FROM,
+                        'desk_to'   => OffSite::time_value($post['desk_to'] ?? null) ?? OffSite::DEFAULT_TO,
+                        'error'     => $sent ? $problem : null,
+                    ])]);
+                }
+                $hours = [OffSite::time_value($post['desk_from']), OffSite::time_value($post['desk_to'])];
+            }
+        }
+
+        //Claim the desk. The UNIQUE slot_key is what makes this first-come:
+        //of two simultaneous claims the database keeps one.
+        if (!$claim_id = $bookings->claim($this_desk, $who, $me, $date)) {
+            return $this->booking_answer(
+                ['text' => 'Someone else booked that desk a moment ago. Pick another one.', 'type' => 'error'], $posted, $date);
+        }
+
+        //Only the winner gets a calendar event. === false: with no calendar
+        //set the answer is '', and the booking is saved with no event.
+        $event_id = $this->calendar()->create($this->desk_calendar_id(), $bookings->title($this_desk, $who), $date, $date, '', true);
+        if ($event_id === false) {
+            $bookings->release_claim($claim_id, null);
+
+            return $this->booking_answer(
+                ['text' => 'Reservation Failed: the desk calendar did not respond, so nothing was booked. Try again in a minute.', 'type' => 'error'], $posted, $date);
+        }
+
+        $bookings->attach_event($claim_id, $event_id);
+
+        //A new desk replaces the day's other bookings, except the other desk
+        //of an office that can be booked whole — holding both is the point.
+        $removal_failed = false;
+        foreach ($mine as $res) {
+            $whole_office = (int) $res['can_reserve_whole_office'] > 0 && (string) $res['room_number'] === (string) $this_desk['room_number'];
+
+            if (!$whole_office && !$bookings->cancel((int) $res['spaces_bookings_id'])) {
+                $removal_failed = true;
+            }
+        }
+
+        //The old booking still stands, so undo the new one rather than leave
+        //this person holding two desks.
+        if ($removal_failed) {
+            $bookings->release_claim($claim_id, $event_id === '' ? null : $event_id);
+
+            return $this->booking_answer(
+                ['text' => 'Nothing Changed: the desk calendar did not respond, so your earlier booking could not be moved. Try again in a minute.', 'type' => 'error'], $posted, $date);
+        }
+
+        if ($hours) {
+            (new OffSite($this->db))->set_desk_hours((int) $post['user_id'], $date, $hours[0], $hours[1]);
+        }
+
+        return $this->booking_answer(['text' => 'Reservation Saved', 'type' => 'success'], $this->posted_for($post, $posted), $date);
+    }
+
+    /** The day panel's idea of whom it is drawn for, after a booking. */
+    private function posted_for(array $post, array $posted): array
+    {
+        if ($post['users_external_id']) {
+            $posted['type'] = 'external';
+            $posted['id'] = $post['users_external_id'];
+            $posted['user_id'] = null;
+        } else {
+            $posted['type'] = 'internal';
+            $posted['id'] = $post['user_id'];
+            $posted['user_id'] = $post['user_id'];
+        }
+
+        return $posted;
+    }
+
+    /**
+     * Nobody picked in "Who is this reservation for?" means the booking is
+     * for the person signed in. The dropdown starts on the signed-in user,
+     * but it can be cleared, and then it posts ''. Desk Reservations saved
+     * that as user_id 0: a desk held on the calendar by nobody. A guest
+     * email wins over this — it is a booking for someone else — so the
+     * default applies only when there is none.
+     */
+    private function default_to_me(array $post): array
+    {
+        if (empty($post['user_id']) && trim((string) ($post['user_other_email'] ?? '')) === '') {
+            $post['user_id'] = $this->access()->me();
+        }
+
+        return $post;
+    }
+
+    /**
+     * What a click answers: the outcome, and (from Task 6) the week redrawn
+     * around it. JSON {"message": {"text", "type"}, "date", "table",
+     * "strip"}. A stub until Task 6 moves week_table() and upcoming_strip()
+     * here: table and strip are empty, the message and date are real.
+     */
+    private function booking_answer(?array $message, array $view_post, ?string $date): string
+    {
+        $date = $date ?: date('Y-m-d');
+
+        return $this->json([
+            'message' => $message,
+            'date'    => $date,
+            'table'   => '',
+            'strip'   => '',
+        ]);
     }
 
     public function process($get = [], $post = [])

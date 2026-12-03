@@ -6,6 +6,9 @@ namespace estuaries_modules\Spaces\Tests\Support;
 use estuaries\Core;
 use estuaries\Settings;
 use estuaries_modules\Spaces\Access;
+use estuaries_modules\Spaces\DeskBookings;
+use estuaries_modules\Spaces\Holidays;
+use estuaries_modules\Spaces\Inventory;
 use estuaries_modules\Spaces\Spaces;
 use ReflectionClass;
 use ReflectionProperty;
@@ -253,6 +256,54 @@ trait SpacesHarness
                 }
             }
         }
+    }
+
+    /**
+     * A DeskBookings over the harness's database and its RecordingCalendar,
+     * with the desk calendar Spaces itself would use (desk_calendar_id():
+     * the setting, else config, else '' — no calendar).
+     */
+    protected function deskBookings(): DeskBookings
+    {
+        return new DeskBookings(
+            $this->core,
+            $this->spaces->calendar_override,
+            new Inventory($this->db),
+            new Holidays($this->db),
+            $this->spaces->desk_calendar_id()
+        );
+    }
+
+    /**
+     * A live desk booking for $user_id on $date, as a claim leaves it once
+     * its event is attached: status 'booked', slot_key set. $extra overrides
+     * any column (google_event_id, users_external_id, submitter_user_id …).
+     * Returns the new spaces_bookings_id.
+     */
+    protected function deskBooking(array $desk, int $user_id, string $date, array $extra = []): int
+    {
+        [$start, $end] = DeskBookings::day_bounds($date);
+
+        $row = array_merge([
+            'spaces_id'         => (int) $desk['spaces_id'],
+            'user_id'           => $user_id > 0 ? $user_id : null,
+            'submitter_user_id' => $user_id,
+            'users_external_id' => null,
+            'starts_at'         => $start,
+            'ends_at'           => $end,
+            'status'            => 'booked',
+            'slot_key'          => DeskBookings::slot_key((int) $desk['spaces_id'], $date),
+            'google_event_id'   => 'ev-old',
+        ], $extra);
+
+        $columns = array_keys($row);
+
+        return (int) $this->db->insert(
+            'INSERT INTO spaces_bookings (' . implode(', ', $columns) . ') VALUES ('
+                . implode(', ', array_map(static fn(string $c): string => ':' . $c, $columns)) . ')',
+            $row,
+            true
+        );
     }
 
     /** @return list<array<string,mixed>> */

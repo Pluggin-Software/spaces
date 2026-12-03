@@ -20,10 +20,8 @@ use estuaries_modules\Spaces\Holidays;
  * Forms' csrf()/hidden()/select_drop()/attr() (Spaces::class uses Forms
  * directly) and Manage's admin_screen()/module_simplecrud().
  *
- * clear_holiday() is a stub until Task 5: DeskBookings doesn't exist yet, so
- * there is nothing to wipe from a new holiday's date. It answers zeros, and
- * HolidayWipeTest (Desk Reservations' own test of that behavior) moves here
- * in Task 5 once clear_holiday() actually calls DeskBookings::clear_day().
+ * clear_holiday() hands each date to DeskBookings::clear_day() (Task 5),
+ * which cancels that day's desk bookings and removes its off-site entries.
  */
 trait HolidayScreens
 {
@@ -265,8 +263,7 @@ trait HolidayScreens
 
         //A new or restored holiday wipes whatever is already sitting on
         //that date, with no notice to the people affected — the admin sees
-        //the totals right here. Zeros until Task 5 (clear_holiday() is a
-        //stub until DeskBookings::clear_day() exists).
+        //the totals right here.
         $cleared = ['desks' => 0, 'offsite' => 0, 'failed' => 0];
         foreach ($done_dates as $date) {
             $result = $this->clear_holiday($date);
@@ -295,11 +292,10 @@ trait HolidayScreens
     }
 
     /**
-     * A holiday's bookings, removed. Stub until Task 5: DeskBookings does
-     * not exist yet, so there is nothing to clear_holiday() can wipe — it
-     * answers zeros and both callers above (the sweep and the generator)
-     * already handle an all-zero result exactly the way they handle a real
-     * one with nothing to report.
+     * A holiday's bookings, removed: DeskBookings::clear_day() cancels each
+     * live desk booking on $date (calendar event first; one the calendar
+     * refuses stays and is counted failed) and soft-deletes that day's
+     * off-site entries. A past date does nothing.
      *
      * Not a request handler — never add this to REQUEST_METHODS. Both
      * callers (generate_standard_holidays(), rout_holidays()'s sweep) are
@@ -309,6 +305,6 @@ trait HolidayScreens
      */
     public function clear_holiday(string $date): array
     {
-        return ['desks' => 0, 'offsite' => 0, 'failed' => 0];
+        return $this->desk_bookings()->clear_day($date, date('Y-m-d'));
     }
 }

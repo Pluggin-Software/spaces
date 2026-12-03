@@ -171,6 +171,23 @@ final class SpacesSchema
                 deleted INTEGER NOT NULL DEFAULT 0
             )',
 
+            // Mirrors web/core/assets/install/core_logger.sql:
+            // Core::logger() writes here (an orphaned calendar event, a
+            // refused Google call), so a test can read what was logged.
+            'CREATE TABLE core_logger (
+                core_logger_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ip_address TEXT NULL,
+                browser TEXT NULL,
+                core_sites_id INTEGER NULL,
+                url TEXT NOT NULL,
+                clicked_from TEXT NULL,
+                get_serialized TEXT NOT NULL,
+                post_serialized TEXT NOT NULL,
+                user_id INTEGER NULL,
+                message TEXT NULL,
+                date_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )',
+
             // Mirrors web/core/assets/install/users_external.sql.
             'CREATE TABLE users_external (
                 users_external_id INTEGER PRIMARY KEY AUTOINCREMENT,
