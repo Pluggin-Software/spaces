@@ -22,6 +22,8 @@ use estuaries\ModulesInterface;
  */
 class Spaces extends Modules implements ModulesInterface
 {
+    use Concerns\Manage;
+
     public const REQUEST_METHODS = [];
 
     /*
@@ -40,6 +42,24 @@ class Spaces extends Modules implements ModulesInterface
     public const KINDS = ['desk', 'room'];
 
     public array $url_array;
+
+    /** The spaces simplecrud_arr definition, built in the constructor; keyed 'spaces'. */
+    public array $simplecrud_arr = [];
+
+    /** Set from access()->is_admin() in the constructor; kept for the templates and for rout_manage()'s gate. */
+    public bool $is_admin = false;
+
+    /**
+     * Built once from $this->session and $this->module_config['roles'] and
+     * cached here (access()). Public so a test can set it directly, ahead
+     * of anything that would otherwise build the real thing from the
+     * session — never built for a real page request.
+     */
+    public ?Access $access_override = null;
+
+    private ?Access $access_cached = null;
+
+    private ?Inventory $inventory_cached = null;
 
     /**
      * Follows Desk Reservations' constructor exactly (parent, module_links,
@@ -73,6 +93,80 @@ class Spaces extends Modules implements ModulesInterface
         $this->url_array = $this->core->module_url_array;
 
         $this->loader();
+
+        // Like Desk Reservations' own `desks` entry: tablename, page_url and
+        // admin_roles come from the module itself, not the request.
+        // not_in_form keeps the floor plan editor's own columns (Task 8) and
+        // the two timestamps out of the form; a definition posting them
+        // would save an unplaced row at 0,0 on every edit.
+        $this->simplecrud_arr['spaces'] = [
+            'page_title'   => 'Spaces',
+            'item_name'    => 'space',
+            'page_url'     => $this->links['manage'],
+            'tablename'    => 'spaces',
+            'showinlist'   => ['kind', 'name', 'room_number', 'desk_number', 'user_id', 'approval'],
+            'showinsingle' => [
+                'kind', 'name', 'room_number', 'desk_number', 'capacity', 'standing_desk',
+                'number_of_monitors', 'has_desktop_computer', 'can_reserve_whole_office',
+                'comments', 'roles', 'approval', 'google_calendar_id', 'user_id',
+            ],
+            'not_in_form' => ['plan_id', 'plan_x', 'plan_y', 'plan_w', 'plan_h', 'date_added', 'date_updated'],
+            'options'     => [
+                'kind' => [
+                    'input_prefs' => [
+                        'type'   => 'select_drop',
+                        'values' => ['desk' => 'Desk', 'room' => 'Room'],
+                    ],
+                ],
+                'approval' => [
+                    'input_prefs' => [
+                        'type'   => 'select_drop',
+                        'values' => ['never' => 'Never', 'overnight' => 'When it runs overnight', 'always' => 'Always'],
+                    ],
+                ],
+                'roles' => [
+                    'input_prefs' => [
+                        'type'  => 'user_roles_checkboxes',
+                        'label' => 'Who may book (none ticked: every Spaces user)',
+                    ],
+                ],
+                'user_id' => [
+                    'input_prefs' => [
+                        'label' => 'Assigned to (a desk only this person may book)',
+                    ],
+                ],
+                'google_calendar_id' => [
+                    'input_prefs' => [
+                        'label' => 'Google Calendar for this room (blank: no calendar)',
+                    ],
+                ],
+            ],
+            'admin_roles' => [$this->module_config['roles'][self::ROLE_ADMIN]],
+            'orderby'     => 'kind,room_number,desk_number,name',
+        ];
+
+        $this->is_admin = $this->access()->is_admin();
+    }
+
+    /**
+     * This person's capabilities, built once from the session and the
+     * module's resolved role ids (never a fresh session read of its own),
+     * and cached — a test replaces it by setting $this->access_override
+     * directly rather than rebuilding the real thing.
+     */
+    protected function access(): Access
+    {
+        if ($this->access_override !== null) {
+            return $this->access_override;
+        }
+
+        return $this->access_cached ??= new Access($this->session, $this->module_config['roles'] ?? []);
+    }
+
+    /** Reads of the `spaces` table, cached for the life of the request. */
+    protected function inventory(): Inventory
+    {
+        return $this->inventory_cached ??= new Inventory($this->db);
     }
 
     public function process($get = [], $post = [])

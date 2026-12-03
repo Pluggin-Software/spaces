@@ -5,6 +5,7 @@ namespace estuaries_modules\Spaces\Tests\Support;
 
 use estuaries\Core;
 use estuaries\Settings;
+use estuaries_modules\Spaces\Access;
 use estuaries_modules\Spaces\Spaces;
 use ReflectionClass;
 use ReflectionProperty;
@@ -141,6 +142,17 @@ trait SpacesHarness
         $_SESSION['user']       = ['user_id' => $user_id];
         $this->core->session    = &$_SESSION;
         $this->spaces->session  = $_SESSION;
+    }
+
+    /**
+     * A fresh estuaries_modules\Spaces\Access over the harness's CURRENT
+     * session and role ids — not Spaces::access()'s own cache, so a mid-test
+     * actAs() is reflected immediately rather than returning what was built
+     * before it.
+     */
+    protected function spaces_access(): Access
+    {
+        return new Access($this->spaces->session, $this->spaces->module_config['roles'] ?? []);
     }
 
     /**
