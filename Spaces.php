@@ -5,6 +5,7 @@ namespace estuaries_modules\Spaces;
 
 use estuaries\Authentication;
 use estuaries\Core;
+use estuaries\Forms;
 use estuaries\Modules;
 use estuaries\ModulesInterface;
 
@@ -14,17 +15,30 @@ use estuaries\ModulesInterface;
  * Checkout's rooms. See docs/superpowers/specs/2026-12-03-spaces-design.md
  * for the whole design.
  *
- * This is the 1.0.0 scaffold (Task 1 of the build plan): the constructor,
- * every ModulesInterface stub, and an empty request surface. Nothing here
- * is reachable yet — REQUEST_METHODS is deliberately [], and every later
- * task that adds a handler extends it (root CLAUDE.md, "POST handling";
- * global-constraints.md, "The request surface").
+ * Built up task by task (Task 1: the constructor, every ModulesInterface
+ * stub, and an empty request surface; Task 2: Access, Inventory and the
+ * Manage screen; Task 3: holidays and the standard holiday generator).
+ * REQUEST_METHODS only ever grows — every later task that adds a handler
+ * extends it and gives that handler its own sign-in/role check (root
+ * CLAUDE.md, "POST handling"; global-constraints.md, "The request
+ * surface").
  */
 class Spaces extends Modules implements ModulesInterface
 {
+    use Forms;
     use Concerns\Manage;
+    use Concerns\HolidayScreens;
 
-    public const REQUEST_METHODS = [];
+    /*
+     * generate_standard_holidays is the Holidays admin screen's generator
+     * form (Concerns\HolidayScreens); it makes its own admin check. Every
+     * later task that adds a handler extends this list and gives it its
+     * own sign-in/role check (root CLAUDE.md, "POST handling";
+     * global-constraints.md, "The request surface").
+     */
+    public const REQUEST_METHODS = [
+        'generate_standard_holidays',
+    ];
 
     /*
      * Role names, held as constants rather than repeated literals (root
@@ -143,6 +157,31 @@ class Spaces extends Modules implements ModulesInterface
             ],
             'admin_roles' => [$this->module_config['roles'][self::ROLE_ADMIN]],
             'orderby'     => 'kind,room_number,desk_number,name',
+        ];
+
+        // Holidays are the other half of what an admin maintains here. A row
+        // in this table takes that date out of the week entirely. Only one
+        // field, and it is the whole point: the date. Moved from Desk
+        // Reservations' own 'holidays' entry, table renamed.
+        $this->simplecrud_arr['holidays'] = [
+            'page_title'       => 'Holidays',
+            'item_name'        => 'holiday',
+            'page_url'         => $this->links['holidays'],
+            'tablename'        => 'spaces_holidays',
+            'fieldname_labels' => ['date' => 'Holiday'],
+            'options'          => [
+                'date' => ['label' => 'Date', 'input_prefs' => ['label' => 'Holiday']],
+            ],
+            'showinlist'   => ['date'],
+            'showinsingle' => ['date'],
+            // Same gate as the spaces list above: SimpleCRUD starts from
+            // [1, 2] and merges this in.
+            'admin_roles' => [$this->module_config['roles'][self::ROLE_ADMIN]],
+            // Field name, with the direction after a pipe. SimpleCRUD splits
+            // on '|' and appends its own direction otherwise, so the more
+            // natural-looking 'date DESC' becomes "date DESC ASC" — a syntax
+            // error that returns an empty list rather than an error.
+            'orderby' => 'date|DESC',
         ];
 
         $this->is_admin = $this->access()->is_admin();

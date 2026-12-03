@@ -9,13 +9,13 @@ use ReflectionClass;
 use ReflectionMethod;
 
 /**
- * What a request can reach on Spaces (1.0.0's scaffold).
+ * What a request can reach on Spaces.
  *
  * PostRouter is default-deny: nothing on this class answers until its route
  * is declared in REQUEST_METHODS (global-constraints.md, "The request
- * surface"; root CLAUDE.md, "POST handling"). Today that list is empty —
- * Spaces has no handlers yet — and every later task that adds one both adds
- * it here and gives it its own sign-in/role check.
+ * surface"; root CLAUDE.md, "POST handling"). Task 3 adds the first handler,
+ * the Holidays screen's standard-holidays generator, and every later task
+ * that adds one both adds it here and gives it its own sign-in/role check.
  *
  * Modeled on Desk Reservations' own Tests/RequestSurfaceTest.php.
  */
@@ -36,16 +36,11 @@ final class RequestSurfaceTest extends TestCase
     /** A literal list, extended by each later task that adds a handler — never built dynamically. */
     public function testTheSurfaceIsExactlyWhatThePageUses(): void
     {
-        self::assertSame([], Spaces::REQUEST_METHODS);
+        self::assertSame(['generate_standard_holidays'], Spaces::REQUEST_METHODS);
     }
 
     public function testEveryDeclaredMethodIsPublic(): void
     {
-        // Asserted unconditionally: REQUEST_METHODS is empty today, and a
-        // loop with nothing to iterate would otherwise leave this test
-        // "risky" (no assertions performed) rather than green.
-        self::assertIsArray(Spaces::REQUEST_METHODS);
-
         foreach (Spaces::REQUEST_METHODS as $method) {
             self::assertTrue(
                 (new ReflectionMethod(Spaces::class, $method))->isPublic(),
