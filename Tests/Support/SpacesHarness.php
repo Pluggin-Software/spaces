@@ -1,0 +1,268 @@
+<?php
+declare(strict_types=1);
+
+namespace estuaries_modules\Spaces\Tests\Support;
+
+use estuaries\Core;
+use estuaries\Settings;
+use estuaries_modules\Spaces\Spaces;
+use ReflectionClass;
+use ReflectionProperty;
+use Tests\Support\Paths;
+use Tests\Support\SqliteDB;
+use Tests\Support\SwitchesModules;
+
+/**
+ * A constructorless Spaces over a real in-memory SQLite database
+ * (Tests\Support\SqliteDB — a test here has to see a UNIQUE key and a real
+ * join, not just a recorded statement), modeled on Chat's own
+ * Tests/Support/ChatHarness.php.
+ *
+ * Every later task's test calls setUpSpaces(), reads $this->db / $this->core
+ * / $this->spaces / $this->scratch, and calls tearDownSpaces() — never
+ * builds a real estuaries\Core (root CLAUDE.md, NoRealCoreInTestsTest).
+ */
+trait SpacesHarness
+{
+    use SwitchesModules;
+
+    protected SqliteDB $db;
+    protected Core $core;
+    protected Spaces $spaces;
+
+    /** The scratch app_root, removed in tearDownSpaces(). */
+    protected string $scratch;
+
+    private ?array $saved_session = null;
+
+    /** Every route Spaces mounts under /apps/spaces/m~/…, index excepted. */
+    private const ROUTES = ['manage', 'holidays', 'settings', 'reports', 'rooms', 'mine', 'approvals', 'import'];
+
+    protected function setUpSpaces(int $me = 28, array $roles = [3, 901]): void
+    {
+        $this->saved_session ??= $_SESSION ?? [];
+        $_SESSION = ['user_roles' => $roles, 'user' => ['user_id' => $me]];
+
+        $this->db = new SqliteDB();
+        SpacesSchema::create($this->db);
+
+        // DB::insert(..., true) asks MySQL's LAST_INSERT_ID(); SQLite calls
+        // the same thing last_insert_rowid(), so production code that needs
+        // a new id runs unchanged here (as ChatHarness does).
+        $pdo = $this->db->pdo;
+        $pdo->createFunction('LAST_INSERT_ID', static fn(): int => (int) $pdo->lastInsertId(), 0);
+
+        $this->scratch = sys_get_temp_dir() . '/spaces_test_' . bin2hex(random_bytes(6));
+        mkdir($this->scratch, 0700, true);
+
+        $this->core = (new ReflectionClass(Core::class))->newInstanceWithoutConstructor();
+        $this->core->db       = $this->db;
+        $this->core->site     = ['core_sites_id' => 1, 'site_name' => 'Test Site'];
+        $this->core->config   = [
+            'timezone'              => 'America/New_York',
+            'site_upload_directory' => '/assets/uploads',
+            'url'                   => 'https://example.test',
+        ];
+        $this->core->app_root = $this->scratch;
+        $this->core->debug    = true;
+        $this->core->session  = &$_SESSION;
+
+        // 900/901/902: the three roles Spaces declares (config.php's
+        // 'roles'), app_owner 'Spaces' — a migration or the importer finds
+        // a role by role_name + app_owner, never by id (root CLAUDE.md,
+        // "Roles and identity").
+        $this->db->insert(
+            "INSERT INTO user_roles (user_roles_id, role_name, app_owner, deleted) VALUES (900, :admin, 'Spaces', 0)",
+            ['admin' => Spaces::ROLE_ADMIN]
+        );
+        $this->db->insert(
+            "INSERT INTO user_roles (user_roles_id, role_name, app_owner, deleted) VALUES (901, :user, 'Spaces', 0)",
+            ['user' => Spaces::ROLE_USER]
+        );
+        $this->db->insert(
+            "INSERT INTO user_roles (user_roles_id, role_name, app_owner, deleted) VALUES (902, :approver, 'Spaces', 0)",
+            ['approver' => Spaces::ROLE_APPROVER]
+        );
+
+        $this->spaces = (new ReflectionClass(Spaces::class))->newInstanceWithoutConstructor();
+        $this->spaces->core   = $this->core;
+        $this->spaces->db     = $this->db;
+        $this->spaces->session = $_SESSION;
+        $this->spaces->module_path = Paths::module('Spaces');
+        $this->spaces->module_name = 'Spaces';
+        $this->spaces->module_config = [
+            'roles'               => [
+                Spaces::ROLE_ADMIN    => 900,
+                Spaces::ROLE_USER     => 901,
+                Spaces::ROLE_APPROVER => 902,
+            ],
+            'module_machine_name' => 'es_spaces',
+        ];
+        $this->spaces->get  = [];
+        $this->spaces->post = [];
+
+        // modules_folder is protected on Modules — Spaces runs from
+        // web/modules-added, never web/modules (root CLAUDE.md, "No
+        // literal /modules/…/ or /modules-added/…/ paths").
+        (new ReflectionProperty(\estuaries\Modules::class, 'modules_folder'))->setValue($this->spaces, '/modules-added');
+
+        $links = ['index' => '/apps/spaces'];
+        foreach (self::ROUTES as $route) {
+            $links[$route] = '/apps/spaces/m~/' . $route;
+        }
+        $this->spaces->links = $links;
+        $this->spaces->internal_links = $links;
+
+        // RecordingCalendar does not exist until Task 4; set the override
+        // only once the property does, so this harness does not fail every
+        // test between now and then.
+        if (property_exists($this->spaces, 'calendar_override') && class_exists(RecordingCalendar::class)) {
+            $this->spaces->calendar_override = new RecordingCalendar();
+        }
+    }
+
+    protected function tearDownSpaces(): void
+    {
+        $_SESSION = $this->saved_session ?? [];
+        $this->saved_session = null;
+
+        Settings::forget();
+        $this->forgetModuleSwitches();
+
+        if (isset($this->scratch) && is_dir($this->scratch)) {
+            self::removeScratch($this->scratch);
+        }
+    }
+
+    /** Switches who is acting, mid-test, without rebuilding everything. */
+    protected function actAs(int $user_id, array $roles): void
+    {
+        $_SESSION['user_roles'] = $roles;
+        $_SESSION['user']       = ['user_id' => $user_id];
+        $this->core->session    = &$_SESSION;
+        $this->spaces->session  = $_SESSION;
+    }
+
+    /**
+     * A person who can be looked up by id: a row in `users` (the name) and
+     * `user_registry` (the account, active by default).
+     */
+    protected function person(int $id, string $first, string $last): void
+    {
+        $this->db->insert(
+            'INSERT INTO users (user_id, user_first, user_last, user_email) VALUES (:id, :first, :last, :email)',
+            [
+                'id'    => $id,
+                'first' => $first,
+                'last'  => $last,
+                'email' => strtolower($first . '.' . $last) . '@example.com',
+            ]
+        );
+        $this->db->insert(
+            'INSERT INTO user_registry (user_id, active, deleted) VALUES (:id, 1, 0)',
+            ['id' => $id]
+        );
+    }
+
+    /** Inserts a desk (spaces.kind = 'desk') and returns the saved row. */
+    protected function desk(string $room, string $desk, array $extra = []): array
+    {
+        return $this->insertSpace(array_merge([
+            'kind'        => 'desk',
+            'room_number' => $room,
+            'desk_number' => $desk,
+        ], $extra));
+    }
+
+    /** Inserts a room (spaces.kind = 'room') and returns the saved row. */
+    protected function room(string $name, array $extra = []): array
+    {
+        return $this->insertSpace(array_merge([
+            'kind' => 'room',
+            'name' => $name,
+        ], $extra));
+    }
+
+    /** @return array<string,mixed> */
+    private function insertSpace(array $row): array
+    {
+        $row += [
+            'name'                     => '',
+            'room_number'              => null,
+            'desk_number'              => null,
+            'capacity'                 => null,
+            'standing_desk'            => 0,
+            'number_of_monitors'       => 0,
+            'has_desktop_computer'     => 0,
+            'can_reserve_whole_office' => 0,
+            'comments'                 => null,
+            'roles'                    => '',
+            'approval'                 => 'never',
+            'google_calendar_id'       => null,
+            'plan_id'                  => 1,
+            'plan_x'                   => null,
+            'plan_y'                   => null,
+            'plan_w'                   => null,
+            'plan_h'                   => null,
+            'user_id'                  => 0,
+            'deleted'                  => 0,
+        ];
+
+        $columns      = array_keys($row);
+        $placeholders = array_map(static fn(string $c): string => ':' . $c, $columns);
+
+        $id = $this->db->insert(
+            'INSERT INTO spaces (' . implode(', ', $columns) . ') VALUES (' . implode(', ', $placeholders) . ')',
+            $row,
+            true
+        );
+
+        $row['spaces_id'] = (int) $id;
+
+        return $row;
+    }
+
+    /**
+     * The $n-th Monday through Friday after today, Y-m-d, computed from
+     * time() (root CLAUDE.md, "No test names a date").
+     */
+    protected function workday(int $n): string
+    {
+        $date  = new \DateTimeImmutable('@' . time());
+        $date  = $date->setTime(0, 0);
+        $found = 0;
+
+        while (true) {
+            $date = $date->modify('+1 day');
+            if ((int) $date->format('N') <= 5) {
+                $found++;
+                if ($found === $n) {
+                    return $date->format('Y-m-d');
+                }
+            }
+        }
+    }
+
+    /** @return list<array<string,mixed>> */
+    protected function rows(string $sql, array $p = []): array
+    {
+        return $this->db->select($sql, $p) ?: [];
+    }
+
+    private static function removeScratch(string $dir): void
+    {
+        $items = scandir($dir);
+        foreach (($items === false ? [] : $items) as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+            $path = $dir . '/' . $item;
+            if (is_dir($path)) {
+                self::removeScratch($path);
+            } else {
+                @unlink($path);
+            }
+        }
+        @rmdir($dir);
+    }
+}
