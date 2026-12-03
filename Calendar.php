@@ -37,7 +37,8 @@ interface Calendar
      * Whether $calendar_id is one this site's Google account can see:
      * 'ok' | 'missing' (404/403 — wrong id, or not shared) | 'unreachable'
      * (anything else — a network blip, a quota; not the id's fault). A
-     * debug site answers 'ok' without calling Google at all.
+     * blank id (no calendar) and a debug site answer 'ok' without calling
+     * Google at all.
      */
     public function check(string $calendar_id): string;
 }

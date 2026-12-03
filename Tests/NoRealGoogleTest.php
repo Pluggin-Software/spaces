@@ -244,6 +244,18 @@ final class NoRealGoogleTest extends TestCase
         self::assertSame('ok', $cal->check('cal-1'));
     }
 
+    public function testCheckNeverAsksGoogleAboutABlankCalendar(): void
+    {
+        $google = $this->createMock(GoogleAPI::class);
+        $google->expects(self::never())->method(self::anything());
+
+        //A non-debug site: only the blank-id guard stands between this call and Google.
+        $cal = new GoogleCalendar($this->core(), $google);
+
+        self::assertSame('ok', $cal->check(''));
+        self::assertSame('ok', $cal->check('   '));
+    }
+
     /** A constructorless, mocked Core — never a real one (root CLAUDE.md, NoRealCoreInTestsTest). */
     private function core(): Core&MockObject
     {

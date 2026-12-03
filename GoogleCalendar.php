@@ -101,6 +101,12 @@ final class GoogleCalendar implements Calendar
 
     public function check(string $calendar_id): string
     {
+        //A blank id is "no calendar": there is nothing to check, and no
+        //GoogleAPI is built for it (create/update/delete skip it the same way).
+        if (trim($calendar_id) === '') {
+            return 'ok';
+        }
+
         //A debug site never calls Google for real (root CLAUDE.md,
         //"$core->debug and ESTUARIES_DEBUG"): the id is trusted unchecked,
         //and GoogleAPI is never built for it.

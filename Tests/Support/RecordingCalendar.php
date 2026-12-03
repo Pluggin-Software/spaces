@@ -11,7 +11,7 @@ use estuaries_modules\Spaces\Calendar;
  * reaches Google, ever (Tests/NoRealGoogleTest.php proves it).
  *
  * Honors the interface's own short-circuits for a blank id exactly the way
- * GoogleCalendar does: create()/update()/delete() with nothing to act on
+ * GoogleCalendar does: create()/update()/delete()/check() with nothing to act on
  * record no call at all — "nothing is called" is true here too, there being
  * nothing external to call — and answer the same way GoogleCalendar would
  * without ever reaching this class's own $next_create/$delete_answer knobs.
@@ -79,6 +79,10 @@ final class RecordingCalendar implements Calendar
 
     public function check(string $calendar_id): string
     {
+        if (trim($calendar_id) === '') {
+            return 'ok';
+        }
+
         $this->calls[] = ['action' => 'check', 'args' => [$calendar_id]];
 
         return $this->check_answer;
