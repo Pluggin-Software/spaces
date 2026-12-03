@@ -164,9 +164,10 @@ trait HolidayScreens
 
     /**
      * Put whichever standard holidays for a year are not already live on
-     * the list. Holidays::add() does the actual dedupe-and-restore; this
-     * only decides which chosen dates were already listed (for the report)
-     * and which were newly put on it (for the sweep below).
+     * the list. Holidays::add() does the actual dedupe-and-restore;
+     * Holidays::state() tells this method which of the three happened
+     * (added, restored, already listed) so the report can say so, the same
+     * three-way breakdown Desk Reservations' own version gave.
      *
      * Admin only, same gate used throughout this screen.
      */
@@ -217,29 +218,48 @@ trait HolidayScreens
         $holidays = new Holidays($this->db);
 
         $added = [];
-        //Every date actually put on the list this pass — what the sweep
-        //below runs clear_holiday() against. A date already live is left
-        //alone entirely: rout_holidays()' own sweep (or an earlier press of
-        //this button) already swept it, so touching it again here would
-        //cost a query pair per already-listed date for nothing.
+        $restored = [];
+        $skipped = [];
+        //Every date actually put on the list this pass, added or
+        //restored — what the sweep below runs clear_holiday() against. Not
+        //$skipped: a holiday already listed was swept the first time it was
+        //added (or by rout_holidays()' own sweep since), so sweeping it
+        //again on every later press of this button would cost a query pair
+        //per skipped date for nothing.
         $done_dates = [];
 
         foreach ($chosen as $name) {
             $date = $all[$name];
+            $label = date('M j', strtotime($date)) . ' ' . $name;
 
-            if ($holidays->is_holiday($date)) {
+            //state() asks before add() changes anything, so the report below
+            //can say which of the three happened — add() itself only ever
+            //answers whether $date is listed afterward, not which branch it
+            //took to get there.
+            $state = $holidays->state($date);
+
+            if ($state === 'live') {
+                $skipped[] = $label;
                 continue;
             }
 
             if ($holidays->add($date)) {
-                $added[] = date('M j', strtotime($date)) . ' ' . $name;
+                if ($state === 'deleted') {
+                    $restored[] = $label;
+                } else {
+                    $added[] = $label;
+                }
                 $done_dates[] = $date;
             }
         }
 
-        $report = $added
-            ? 'Added ' . count($added) . ' ' . (count($added) === 1 ? 'holiday' : 'holidays')
-              . " for {$year}: " . htmlspecialchars(implode(', ', $added), ENT_QUOTES) . '.'
+        $done = array_merge($added, $restored);
+
+        $report = $done
+            ? 'Added ' . count($done) . ' ' . (count($done) === 1 ? 'holiday' : 'holidays')
+              . " for {$year}: " . htmlspecialchars(implode(', ', $done), ENT_QUOTES) . '.'
+              . ($restored ? ' (' . count($restored) . ' previously removed and put back.)' : '')
+              . ($skipped ? ' ' . count($skipped) . ' were already listed.' : '')
             : 'All ' . count($chosen) . ' ticked ' . (count($chosen) === 1 ? 'holiday' : 'holidays')
               . " for {$year} " . (count($chosen) === 1 ? 'was' : 'were') . ' already listed &mdash; nothing to add.';
 

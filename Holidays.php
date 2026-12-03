@@ -49,7 +49,7 @@ final class Holidays
             'Martin Luther King Day' => date('Y-m-d', strtotime("third monday of january {$year}")),
             'Memorial Day'           => date('Y-m-d', strtotime("last monday of may {$year}")),
             'Juneteenth'             => self::observed("{$year}-06-19"),
-            'Independence Day'      => self::observed("{$year}-07-04"),
+            'Independence Day'       => self::observed("{$year}-07-04"),
             'Labor Day'              => date('Y-m-d', strtotime("first monday of september {$year}")),
             'Thanksgiving Day'       => date('Y-m-d', $thanksgiving),
             'Thanksgiving Holiday'   => date('Y-m-d', strtotime('+1 day', $thanksgiving)),
@@ -86,6 +86,32 @@ final class Holidays
             ['date' => $date],
             1
         );
+    }
+
+    /**
+     * Where $date stands, without changing anything: 'live' (listed, not
+     * deleted — add() would leave it alone), 'deleted' (listed but
+     * soft-deleted — add() would restore it) or 'absent' (never listed —
+     * add() would insert it).
+     *
+     * Lets a caller report which of those three happened (added, restored,
+     * already listed) around a call to add(), which only ever answers
+     * whether the date is listed afterward — not which of the three it
+     * found.
+     */
+    public function state(string $date): string
+    {
+        $existing = $this->db->select(
+            'SELECT deleted FROM spaces_holidays WHERE `date` = :date',
+            ['date' => $date],
+            1
+        );
+
+        if (!$existing) {
+            return 'absent';
+        }
+
+        return ((int) $existing['deleted']) ? 'deleted' : 'live';
     }
 
     /**

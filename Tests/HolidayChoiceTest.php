@@ -136,6 +136,41 @@ final class HolidayChoiceTest extends TestCase
         self::assertSame([], $this->rows('SELECT date FROM spaces_holidays'));
     }
 
+    /**
+     * A single press can hit all three states at once: a date never listed
+     * (added), one listed but soft-deleted (restored) and one already live
+     * (left alone, just counted). The report names all three, the same
+     * three-way breakdown Desk Reservations' own version gave.
+     */
+    public function testAMixedPressReportsAddedRestoredAndAlreadyListed(): void
+    {
+        $this->setUpSpaces(28, [3, 900]);
+        $this->spaces->is_admin = true;
+
+        $standard = Holidays::standard(2030);
+
+        //Christmas Day: previously removed — add() restores it.
+        $this->db->exec("INSERT INTO spaces_holidays (date, deleted) VALUES ('{$standard['Christmas Day']}', 1)");
+        //Juneteenth: already live — left alone, only counted as skipped.
+        $this->db->exec("INSERT INTO spaces_holidays (date, deleted) VALUES ('{$standard['Juneteenth']}', 0)");
+
+        $report = $this->reportFrom([
+            'holiday_year' => 2030,
+            'holidays'     => ['Labor Day', 'Thanksgiving Day', 'Christmas Day', 'Juneteenth'],
+        ]);
+
+        $done = implode(', ', [
+            date('M j', strtotime($standard['Labor Day'])) . ' Labor Day',
+            date('M j', strtotime($standard['Thanksgiving Day'])) . ' Thanksgiving Day',
+            date('M j', strtotime($standard['Christmas Day'])) . ' Christmas Day',
+        ]);
+
+        self::assertSame(
+            "Added 3 holidays for 2030: {$done}. (1 previously removed and put back.) 1 were already listed.",
+            $report
+        );
+    }
+
     /* ----------------------------------------------------------- Holidays::add() */
 
     public function testAddingADeletedHolidayRestoresItRatherThanDuplicating(): void
