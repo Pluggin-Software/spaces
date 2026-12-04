@@ -63,6 +63,16 @@ final class SwitchoverTest extends TestCase
         $this->insertRow('spaces_import_map', ['source' => 'room_booking', 'old_id' => $old, 'new_id' => $new, 'imported_at' => date('Y-m-d H:i:s'), 'adopted' => 0]);
     }
 
+    /** A live Checkout booking of asset $assets_id, as Checkout writes it (asset_checkout). */
+    private function checkoutHold(int $id, int $assets_id, string $from, string $to, int $deleted = 0): void
+    {
+        $now = date('Y-m-d H:i:s');
+        $this->insertRow('asset_checkout', [
+            'asset_checkout_id' => $id, 'assets_id' => $assets_id, 'submitter_user_id' => 41, 'user_id' => 41,
+            'from_date' => $from, 'to_date' => $to, 'date_added' => $now, 'date_updated' => $now, 'deleted' => $deleted,
+        ]);
+    }
+
     /**
      * snapshot(), with core_settings' own 'startup_stamp' row dropped:
      * every Settings::set() (and Modules::set_enabled()'s own write) bumps
@@ -503,9 +513,11 @@ final class SwitchoverTest extends TestCase
 
         $this->importedRoom(old: 7, new: 70);
         $this->importedRoomBooking(old: 100, new: 1000);
+        $day = $this->workday(5);
+        $this->checkoutHold(100, 7, "$day 09:00:00", "$day 09:30:00");
         $this->db->exec(
             "INSERT INTO meetings (meetings_id, organizer_user_id, title, room_assets_id, asset_checkout_id, starts_at, ends_at, status, deleted)
-             VALUES (1, 41, 'Standup', 7, 100, '2026-12-10 09:00:00', '2026-12-10 09:30:00', 'booked', 0)"
+             VALUES (1, 41, 'Standup', 7, 100, '$day 09:00:00', '$day 09:30:00', 'booked', 0)"
         );
 
         $switch_result = $this->switchover()->switch(28);
@@ -516,7 +528,8 @@ final class SwitchoverTest extends TestCase
         // spaces_bookings row replaces the imported one in spaces_booking_id.
         // asset_checkout_id (100, mapped to 1000) is untouched — the stale
         // Checkout booking is now sitting at the OLD time.
-        $moved_booking = $this->roomBooking(['spaces_id' => 70], '2026-12-11 09:00:00', '2026-12-11 09:30:00', ['user_id' => 41]);
+        $moved_day     = $this->workday(6);
+        $moved_booking = $this->roomBooking(['spaces_id' => 70], "$moved_day 09:00:00", "$moved_day 09:30:00", ['user_id' => 41]);
         $this->db->exec("UPDATE meetings SET spaces_booking_id = {$moved_booking} WHERE meetings_id = 1");
 
         $rollback_result = $this->switchover()->rollback(28);
@@ -547,9 +560,11 @@ final class SwitchoverTest extends TestCase
 
         $this->importedRoom(old: 7, new: 70);
         $this->importedRoomBooking(old: 100, new: 1000);
+        $day = $this->workday(5);
+        $this->checkoutHold(100, 7, "$day 09:00:00", "$day 09:30:00");
         $this->db->exec(
             "INSERT INTO meetings (meetings_id, organizer_user_id, title, room_assets_id, asset_checkout_id, starts_at, ends_at, status, deleted)
-             VALUES (1, 41, 'Standup', 7, 100, '2026-12-10 09:00:00', '2026-12-10 09:30:00', 'booked', 0)"
+             VALUES (1, 41, 'Standup', 7, 100, '$day 09:00:00', '$day 09:30:00', 'booked', 0)"
         );
 
         $switch_result = $this->switchover()->switch(28);
@@ -574,6 +589,35 @@ final class SwitchoverTest extends TestCase
     }
 
     /**
+     * A meeting cancelled while Checkout still ran its rooms released its
+     * Checkout booking then (Meetings does that on cancel): nothing is left
+     * to release, so it is not listed, however long ago it happened.
+     */
+    public function testACancelledMeetingWhoseCheckoutBookingIsAlreadyReleasedIsNotListed(): void
+    {
+        $this->page('/apps/spaces', 'Spaces');
+        $this->switchModules(['Spaces' => true]);
+        $this->person(41, 'Jamie', 'Lee');
+
+        $this->importedRoom(old: 7, new: 70);
+        $day = $this->workday(5);
+        $this->checkoutHold(100, 7, "$day 09:00:00", "$day 09:30:00", deleted: 1);
+        $this->db->exec(
+            "INSERT INTO meetings (meetings_id, organizer_user_id, title, room_assets_id, asset_checkout_id, starts_at, ends_at, status, deleted)
+             VALUES (1, 41, 'Standup', 7, 100, '$day 09:00:00', '$day 09:30:00', 'cancelled', 0)"
+        );
+
+        $switch_result = $this->switchover()->switch(28);
+        self::assertTrue($switch_result['ok'], implode("\n", $switch_result['steps']));
+
+        $rollback_result = $this->switchover()->rollback(28);
+        self::assertTrue($rollback_result['ok'], implode("\n", $rollback_result['steps']));
+
+        self::assertSame(0, $rollback_result['made_since']['orphaned']);
+        self::assertSame([], $rollback_result['made_since']['rows']);
+    }
+
+    /**
      * Review follow-up: the same two checks apply to meeting_occurrences,
      * which the pre-fix madeSince() never looked at at all — a cancelled
      * series date still holding its old asset_checkout_id is just as
@@ -591,9 +635,11 @@ final class SwitchoverTest extends TestCase
             "INSERT INTO meetings (meetings_id, organizer_user_id, title, status, deleted)
              VALUES (1, 41, 'Team sync', 'booked', 0)"
         );
+        $day = $this->workday(5);
+        $this->checkoutHold(100, 7, "$day 09:00:00", "$day 09:30:00");
         $this->db->exec(
             "INSERT INTO meeting_occurrences (meeting_occurrences_id, meetings_id, room_assets_id, asset_checkout_id, starts_at, ends_at, state, deleted)
-             VALUES (5, 1, 7, 100, '2026-12-10 09:00:00', '2026-12-10 09:30:00', 'on', 0)"
+             VALUES (5, 1, 7, 100, '$day 09:00:00', '$day 09:30:00', 'on', 0)"
         );
 
         $switch_result = $this->switchover()->switch(28);

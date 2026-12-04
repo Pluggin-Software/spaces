@@ -1231,6 +1231,7 @@ final class Switchover
      */
     private function madeSince(string $switched_at): array
     {
+        $now = $this->dbNow();
         $db = $this->core->db;
 
         $desk_rows = $db->select(
@@ -1288,12 +1289,23 @@ final class Switchover
                 }
             }
 
+            //Orphaned means the Checkout booking is still holding the room,
+            //from now on: Meetings releases it when it cancels a meeting, so
+            //a meeting cancelled before the switch (or after, while Checkout
+            //still ran its rooms) has nothing left to release and is not
+            //listed. No Checkout table, no hold to release.
+            if (!$db->table_exists('asset_checkout')) {
+                continue;
+            }
             foreach ($db->select(
                 "SELECT {$alias}.{$pk} AS id, {$organizer_col} AS organizer_user_id, {$title_col} AS title,
                         {$alias}.asset_checkout_id, {$alias}.starts_at, {$alias}.ends_at
                    FROM {$table} {$alias}
                    {$join}
-                  WHERE {$alias}.asset_checkout_id IS NOT NULL AND {$gone_clause}"
+                   JOIN asset_checkout ac ON ac.asset_checkout_id = {$alias}.asset_checkout_id
+                  WHERE {$alias}.asset_checkout_id IS NOT NULL AND {$gone_clause}
+                    AND ac.deleted = 0 AND ac.to_date >= :now",
+                ['now' => $now]
             ) ?: [] as $row) {
                 $orphan_rows[] = $row;
             }
