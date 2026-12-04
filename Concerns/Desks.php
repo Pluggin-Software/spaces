@@ -674,6 +674,11 @@ trait Desks
      * Admin only ([1, 2], never [Spaces] Admin, the same gate
      * submit_switch()/submit_rollback() enforce themselves): a Spaces
      * admin who is not a site admin sees neither link once Spaces is live.
+     * The same link also shows while a Switch stopped partway (Fix round
+     * 1, I1: Switchover::partial() — something to roll back, but
+     * SWITCHED_AT never got set), since that is exactly when rollback is
+     * most needed and rout_import()'s own screen shows the panel for it
+     * even though spaces_live() itself is still false.
      */
     private function tools_html(): string
     {
@@ -697,8 +702,13 @@ trait Desks
         }
 
         $site_admin = Authentication::is_allowed($this->session['user_roles'] ?? [], [1, 2]);
-        if ($this->spaces_live() && $site_admin && Settings::get($this->core, Switchover::SWITCHED_AT) !== null) {
-            $tools[] = ['import', 'fa-rotate-left', 'Switch and rollback'];
+        if ($site_admin) {
+            $switched = $this->spaces_live() && Settings::get($this->core, Switchover::SWITCHED_AT) !== null;
+            $partial = (new Switchover($this->core, new Importer($this->core)))->partial();
+
+            if ($switched || $partial) {
+                $tools[] = ['import', 'fa-rotate-left', 'Switch and rollback'];
+            }
         }
 
         if (!$tools) {

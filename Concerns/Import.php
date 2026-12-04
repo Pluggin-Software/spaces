@@ -52,11 +52,20 @@ trait Import
         }
 
         $flash = $this->takeSwitchFlash();
+        $importer = new Importer($this->core);
+        $switchover = new Switchover($this->core, $importer);
+        $partial = $switchover->partial();
+        //Super Users and Admins only ([1, 2]) may switch or roll back
+        //(submit_switch()/submit_rollback()'s own gate) — a Spaces admin
+        //who is not one of those still sees the import form (or the
+        //rollback screen's own informational text), just not the button
+        //(Fix round 1, M3).
+        $can_switch = Authentication::is_allowed($this->session['user_roles'] ?? [], [1, 2]);
 
-        if ($this->spaces_live()) {
+        if ($this->spaces_live() || $partial) {
             $switched_at = Settings::get($this->core, Switchover::SWITCHED_AT);
 
-            if ($switched_at === null) {
+            if ($switched_at === null && !$partial) {
                 //live with nothing ever switched: a fresh site with nothing
                 //on it for Spaces to have moved from.
                 return '<div class="es_sp_page es_sp_admin_page"><p>There is nothing on this site for Spaces to bring in.</p></div>';
@@ -67,6 +76,8 @@ trait Import
                 'mode'        => 'rollback',
                 'action'      => $this->links['import'] ?? '',
                 'switched_at' => $switched_at,
+                'partial'     => $partial,
+                'can_switch'  => $can_switch,
                 'flash'       => $flash,
             ]);
         }
@@ -74,9 +85,6 @@ trait Import
         if (!Importer::sources_present($this->core)) {
             return '<div class="es_sp_page es_sp_admin_page"><p>There is nothing on this site for Spaces to bring in.</p></div>';
         }
-
-        $importer = new Importer($this->core);
-        $switchover = new Switchover($this->core, $importer);
 
         return Templater::fill_template($this->module_path . '/assets/templates/content-import.twig', null, [
             'index_href'       => $this->links['index'] ?? '',
@@ -86,6 +94,7 @@ trait Import
             'default_type'     => $importer->default_room_type(),
             'default_calendar' => $importer->default_room_calendar(),
             'blockers'         => $switchover->blockers(),
+            'can_switch'       => $can_switch,
             'flash'            => $flash,
         ]);
     }

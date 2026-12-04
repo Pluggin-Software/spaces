@@ -1,11 +1,15 @@
 {# "Bring in desks and rooms" (Concerns\Import::rout_import()): before the
    Switch, one form picking which asset type holds the conference rooms (or
    none) and the calendar those rooms share, plus the Switch button and its
-   blockers. After the Switch, the same screen shows the rollback panel
-   instead (mode == 'rollback'). The result of a run, a Switch or a rollback
-   comes back as a one-time session flash (flash), never through
-   SafeHtml::message() — a stripped message banner cannot carry a steps list
-   or a table. Autoescaped: every value here is plain text. #}
+   blockers. After the Switch — or while a Switch stopped partway (partial,
+   Fix round 1 I1) — the same screen shows the rollback panel instead
+   (mode == 'rollback'). can_switch (Fix round 1 M3) is true only for a
+   Super User or Admin ([1, 2]); a Spaces admin who is not one of those
+   still sees the import form, or the rollback screen's own text, just
+   never the Switch/Roll back button itself. The result of a run, a Switch
+   or a rollback comes back as a one-time session flash (flash), never
+   through SafeHtml::message() — a stripped message banner cannot carry a
+   steps list or a table. Autoescaped: every value here is plain text. #}
 <div class="es_sp_page es_sp_admin_page es_sp_import">
     <a class="es_sp_backlink" href="{{ index_href }}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Spaces</a>
 
@@ -23,13 +27,25 @@
             {% endif %}
             {% if flash.kind == 'rollback' and flash.result.made_since is defined
                 and (flash.result.made_since.desk or flash.result.made_since.room or flash.result.made_since.meetings) %}
-                <p>Bookings made in Spaces since the switch are not in Desk Reservations or Checkout. They are listed below so they can be made again there.</p>
+                <p>
+                    Bookings made in Spaces since the switch
+                    ({{ flash.result.made_since.desk }} desk day{{ flash.result.made_since.desk == 1 ? '' : 's' }},
+                    {{ flash.result.made_since.room }} room{{ flash.result.made_since.room == 1 ? '' : 's' }},
+                    {{ flash.result.made_since.meetings }} meeting room{{ flash.result.made_since.meetings == 1 ? '' : 's' }})
+                    are not in Desk Reservations or Checkout. They are listed below so they can be made again there.
+                </p>
                 <table class="es_sp_made_since">
-                    <thead><tr><th>Kind</th><th>Count</th></tr></thead>
+                    <thead><tr><th>Kind</th><th>Person</th><th>Space</th><th>Starts</th><th>Ends</th></tr></thead>
                     <tbody>
-                        <tr><td>Desk days</td><td>{{ flash.result.made_since.desk }}</td></tr>
-                        <tr><td>Rooms</td><td>{{ flash.result.made_since.room }}</td></tr>
-                        <tr><td>Meeting rooms</td><td>{{ flash.result.made_since.meetings }}</td></tr>
+                        {% for row in flash.result.made_since.rows %}
+                            <tr>
+                                <td>{{ row.kind }}</td>
+                                <td>{{ row.person }}</td>
+                                <td>{{ row.space }}</td>
+                                <td>{{ row.starts_at }}</td>
+                                <td>{{ row.ends_at }}</td>
+                            </tr>
+                        {% endfor %}
                     </tbody>
                 </table>
             {% endif %}
@@ -38,19 +54,31 @@
 
     {% if mode == 'rollback' %}
         <h1>Switch and rollback</h1>
-        <p class="es_sp_intro">
-            This site switched to Spaces on {{ switched_at }}. Desk Reservations is off, and Spaces is where desks and rooms are booked.
-        </p>
-        <div class="es_sp_generator">
-            <form method="post" action="{{ action }}">
-                {{ csrf_field }}
-                <input type="hidden" name="useclass" value="Spaces">
-                <input type="hidden" name="usemethod" value="submit_rollback">
-                <button type="submit" class="btn btn-danger" data-confirm="This turns Desk Reservations back on, moves the Spaces page back, and removes the redirects. Anything booked in Spaces since the switch stays there and will need to be made again in Desk Reservations or Checkout. Continue?">
-                    <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Roll back the switch
-                </button>
-            </form>
-        </div>
+        {% if partial %}
+            <p class="es_sp_intro">
+                A Switch to Spaces stopped partway through. Some things already moved &mdash; the page, redirects,
+                roles, the dashboard widget and quick links &mdash; and some did not finish. Roll it back to put
+                everything back the way it was, then switch again once it is fixed.
+            </p>
+        {% else %}
+            <p class="es_sp_intro">
+                This site switched to Spaces on {{ switched_at }}. Desk Reservations is off, and Spaces is where desks and rooms are booked.
+            </p>
+        {% endif %}
+        {% if can_switch %}
+            <div class="es_sp_generator">
+                <form method="post" action="{{ action }}">
+                    {{ csrf_field }}
+                    <input type="hidden" name="useclass" value="Spaces">
+                    <input type="hidden" name="usemethod" value="submit_rollback">
+                    <button type="submit" class="btn btn-danger" data-confirm="This turns Desk Reservations back on, moves the Spaces page back, removes the redirects, moves the dashboard widget and quick links back, and takes back the Spaces User role from everyone who got it at the switch. Anything booked in Spaces since the switch stays there and will need to be made again in Desk Reservations or Checkout. Continue?">
+                        <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Roll back the switch
+                    </button>
+                </form>
+            </div>
+        {% else %}
+            <p class="es_sp_generator_note">Only a Super User or Admin can roll this switch back.</p>
+        {% endif %}
     {% else %}
         <h1>Bring in desks and rooms</h1>
         <p class="es_sp_intro">Copy desks, holidays, off-site days and bookings from Desk Reservations, and rooms and their bookings from Checkout, into Spaces. Nothing here changes or removes anything in those modules, and pressing this again only brings in what is new.</p>
@@ -85,27 +113,29 @@
             </p>
         </div>
 
-        <div class="es_sp_switch">
-            <h2>Switch Spaces live</h2>
-            <p class="es_sp_intro">
-                Moves desks and rooms to Spaces for good: the Spaces page takes Desk Reservations' place, old links
-                keep working, and Desk Reservations turns off. Bring everything in and check it side by side first.
-            </p>
-            {% if blockers %}
-                <ul class="es_sp_switch_blockers">
-                    {% for blocker in blockers %}
-                        <li>{{ blocker }}</li>
-                    {% endfor %}
-                </ul>
-            {% endif %}
-            <form method="post" action="{{ action }}">
-                {{ csrf_field }}
-                <input type="hidden" name="useclass" value="Spaces">
-                <input type="hidden" name="usemethod" value="submit_switch">
-                <button type="submit" class="btn btn-primary"{% if blockers %} disabled="disabled"{% endif %} data-confirm="This moves desks and rooms to Spaces for good, moves the Spaces page into Desk Reservations' place, and turns Desk Reservations off. Continue?">
-                    <i class="fa-solid fa-arrow-right-arrow-left" aria-hidden="true"></i> Switch Spaces live
-                </button>
-            </form>
-        </div>
+        {% if can_switch %}
+            <div class="es_sp_switch">
+                <h2>Switch Spaces live</h2>
+                <p class="es_sp_intro">
+                    Moves desks and rooms to Spaces for good: the Spaces page takes Desk Reservations' place, old links
+                    keep working, and Desk Reservations turns off. Bring everything in and check it side by side first.
+                </p>
+                {% if blockers %}
+                    <ul class="es_sp_switch_blockers">
+                        {% for blocker in blockers %}
+                            <li>{{ blocker }}</li>
+                        {% endfor %}
+                    </ul>
+                {% endif %}
+                <form method="post" action="{{ action }}">
+                    {{ csrf_field }}
+                    <input type="hidden" name="useclass" value="Spaces">
+                    <input type="hidden" name="usemethod" value="submit_switch">
+                    <button type="submit" class="btn btn-primary"{% if blockers %} disabled="disabled"{% endif %} data-confirm="This moves desks and rooms to Spaces for good: the Spaces page takes Desk Reservations' place, old links keep working, everyone with access gets the Spaces User role, the dashboard widget and quick links move to Spaces, and Desk Reservations turns off. Continue?">
+                        <i class="fa-solid fa-arrow-right-arrow-left" aria-hidden="true"></i> Switch Spaces live
+                    </button>
+                </form>
+            </div>
+        {% endif %}
     {% endif %}
 </div>

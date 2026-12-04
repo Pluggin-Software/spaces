@@ -123,8 +123,25 @@ fresh site is live without ever switching) — held in a static per request
 both call it, since a long-running PHPUnit process has no request boundary
 of its own to clear it on). `blockers(): list<string>` is each reason
 Switch cannot run yet (Meetings on without its `spaces_booking_id` column,
-Desk Reservations still declaring `desk_lead_days`, no Spaces page, or
-already switched) — empty means it can.
+Desk Reservations still declaring `desk_lead_days`, no Spaces page, already
+switched, or a Switch stopped partway — `partial()`, below) — empty means
+it can.
+
+**`partial(): bool`** (Fix round 1, I1) answers true when something is
+sitting in `spaces_import_map` under one of `Switchover`'s own sources but
+`SWITCHED_AT` was never set — exactly the state a Switch that failed on
+any step before the last one leaves behind. It matters because `live()`
+is false in that state (nothing ever got to Step 7), so without `partial()`
+a screen gating on `live()` alone would hide the one thing that needs doing
+next: `blockers()` names it ("A Switch stopped partway. Roll it back before
+switching again.") so a second Switch refuses outright rather than
+clobbering half-done work, `Concerns\Import::rout_import()` shows the
+rollback panel (with its own "stopped partway" intro, not the normal
+"switched on *date*" one) whenever `spaces_live() || partial()`, and
+`Concerns\Desks::tools_html()` shows "Switch and rollback" under the same
+condition. Recovering is just **rollback** — reading the map alone, exactly
+as it would for a complete Switch — then fixing whatever made the failed
+step fail, then switching again.
 
 `switch(int $actor)` and `rollback(int $actor)` both check `$actor`'s roles
 straight from `user_roles_lu` for `[1, 2]` (`Authentication::is_allowed()`)
@@ -143,14 +160,34 @@ rollback can tell its own grants from the importer's Admin/Approver ones);
 rewrite `meetings`/`meeting_occurrences`' `asset_checkout_id` →
 `spaces_booking_id` and `room_assets_id` → `room_spaces_id` through
 `Importer::mapped()` (old columns never cleared, each rewritten
-independently of the other); move the Spaces page into Desk Reservations'
-place (`PAGE_BEFORE` saves `$P_s`'s own `parent_id`/`page_order`/`roles`
-first) and repoint or retire its menu items; add two 302 redirects (a
-rollback must never be stuck behind a browser's cache of a 301; the cleanup
-release turns them to 301); move the Desk Reservations Dashboard
-placement and the `DeskReservations`/`Checkout` quick-link keys and stored
-URLs to Spaces' own; `Modules::set_enabled($core, 'DeskReservations',
-false)`. Every write that has anything to undo is recorded in
+independently of the other; each table is checked for both columns on its
+own — Fix round 1, M8 — so a half-finished Meetings upgrade that left only
+one of the two tables with the new columns still moves what it can and
+says, in its own step sentence, which table it left alone, rather than
+querying a column that is not there); move the Spaces page into Desk
+Reservations' place (`PAGE_BEFORE` saves `$P_s`'s own
+`parent_id`/`page_order`/`roles`, and `$P_dr`'s own `is_published` — NULL
+included — first) and repoint or retire its menu items; add two 302
+redirects (a rollback must never be stuck behind a browser's cache of a
+301; the cleanup release turns them to 301); move the Desk Reservations
+Dashboard placement and the `DeskReservations`/`Checkout` quick-link keys
+and stored URLs to Spaces' own; `Modules::set_enabled($core,
+'DeskReservations', false)`.
+
+**The Spaces page's roles after Switch** (Fix round 1, I5, decided) are the
+UNION of Desk Reservations' own page roles and the three `[Spaces]` role
+ids (`Importer::roleId()`, by name + app_owner `'Spaces'`), in a stable
+order: Desk Reservations' own roles first exactly as they were (so `1`/`2`
+stay wherever that page already had them), then any of the three Spaces
+role ids not already present, in `config.php`'s own declared order (Admin,
+Approver, User). A rooms-only site (no `$P_dr`) unions the same three ids
+onto `'3'` rather than hard-coding `'3'` alone — keeping today's
+"open to everyone" behavior while also naming the Spaces role ids
+explicitly for anything that checks an id rather than relying on `'3'`
+meaning "anyone signed in". Rollback restores `$P_s`'s `PAGE_BEFORE` roles
+exactly, never the union.
+
+Every write that has anything to undo is recorded in
 `spaces_import_map` under its own `source` (`'page'`, `'redirect'`,
 `'placement'`, `'nav'`, `'nav_off'`, `'ql_hidden'`, `'ql_site'`,
 `'ql_mine'`, `'module'`, `'role_grant_switch'` — never the importer's own
@@ -160,27 +197,64 @@ transaction) while everything an earlier step already committed — and
 recorded — stays exactly as `rollback()` needs it: reading the map alone
 undoes a Switch that stopped partway exactly as well as a complete one.
 
-**Rollback undoes the Switch only** (steps 6 down to 1, in reverse), never
-the importer's own rows (desks, rooms, bookings, holidays, off-site days)
-or its own `'role_grant'` rows (the Admin/Approver grants) — those stay, so
-a later Switch only brings in what is new rather than starting over, and
-nobody who was already a Desk Reservations admin loses their Spaces role
-by rolling back someone else's premature Switch. It restores Desk
-Reservations' `core_modules` row exactly (deleting it outright if there
-was none before Switch turned it off — not merely setting it back to `1`),
-puts the page and its menu items back from `PAGE_BEFORE` and the `'nav'`/
-`'nav_off'` map rows, sets every `'redirect'` row's `core_redirects.deleted
-= 1` (never removes the row), moves the Dashboard placement and quick
-links back (the `'ql_hidden'`/`'ql_site'`/`'ql_mine'` rows record only
-which row changed; the reverse of the same fixed rewrite dictionary
-supplies the value, since the map's `old_id`/`new_id` are both plain
-ints), and revokes the `'role_grant_switch'` grants. It also reports
-`made_since`: desk and room bookings since `SWITCHED_AT` with no
-`desk_booking`/`room_booking` map row, and meetings whose new
+**Rollback undoes the Switch only** (steps 6 down to 1, in reverse — or
+whichever earlier steps ran, when undoing a Switch that stopped partway),
+never the importer's own rows (desks, rooms, bookings, holidays, off-site
+days) or its own `'role_grant'` rows (the Admin/Approver grants) — those
+stay, so a later Switch only brings in what is new rather than starting
+over, and nobody who was already a Desk Reservations admin loses their
+Spaces role by rolling back someone else's premature Switch. It restores
+Desk Reservations' `core_modules` row exactly (deleting it outright if
+there was none before Switch turned it off — not merely setting it back to
+`1` — and clearing `Modules`' own private `enabled_map` cache by reflection
+afterward, since that direct `DELETE` bypasses the only API that normally
+invalidates it: Fix round 1, M10), restores `$P_dr`'s own `is_published`
+exactly — NULL included, never hard-coded back to `1` (Fix round 1, M1;
+`array_key_exists()`, never `??`, since `??` cannot tell "recorded as NULL
+on purpose" from "never recorded at all") — puts the page and its menu
+items back from `PAGE_BEFORE` and the `'nav'`/`'nav_off'` map rows (looking
+the Spaces page up directly by `module_id` when there is no `'page'` map
+row at all — a rooms-only Switch never wrote one — rather than skipping the
+restore outright: Fix round 1, I2), sets every `'redirect'` row's
+`core_redirects.deleted = 1` (never removes the row), moves the Dashboard
+placement and quick links back (the `'ql_hidden'`/`'ql_site'`/`'ql_mine'`
+rows record only which row changed; the reverse of the same fixed rewrite
+dictionary supplies the value, since the map's `old_id`/`new_id` are both
+plain ints), and revokes the `'role_grant_switch'` grants. Every map read a
+rollback step restores *from* is checked for a genuinely failed statement,
+not just an empty result (`DB::select()` answers `[]` for both — Fix round
+1, M11): a failed read stops that step and reports it, leaving its map rows
+in place for a retry, rather than going on to delete them having restored
+nothing.
+
+It also reports `made_since`: desk and room bookings since `SWITCHED_AT`
+with no `desk_booking`/`room_booking` map row, and meetings whose new
 `spaces_booking_id` has no `asset_checkout_id` — bookings made in Spaces
 itself, after the switch, that are not in Desk Reservations or Checkout
-and so are not undone by rolling back; the screen lists them so they can
-be made again there.
+and so are not undone by rolling back. Counts only LIVE bookings
+(`deleted = 0`, `status` `booked` or `pending` — Fix round 1, I3: a
+canceled one was never going to need remaking anywhere) and, since Fix
+round 1, carries the rows themselves alongside the counts — kind (desk,
+room or meeting room), person name, space name, and Chicago-style
+starts/ends — so the screen can list exactly what to make again, by hand,
+in Desk Reservations or Checkout, not merely how many.
+
+A handful of smaller rules the Switch and its screen hold to: the
+Desk-Reservations-to-Spaces and the Checkout-rooms-to-Spaces URL rewrites
+(quick links, in both directions) match only at a path-segment boundary —
+the url equals the prefix outright, or continues with `/`, `?` or `#` —
+never a bare character prefix, so a sibling page whose own url merely
+starts the same way (`/apps/desk-reservations-old`) is left alone (Fix
+round 1, I4). Every page lookup `Switchover` makes is scoped to the
+request's own `core_sites_id`, and each redirect it writes carries its own
+source page's `core_sites_id` rather than a single site-wide one (Fix
+round 1, M6). `SWITCHED_AT` is stamped from the database's own clock
+(`SELECT CURRENT_TIMESTAMP`, which reads back in `date_added`'s own
+`'Y-m-d H:i:s'` shape on both MySQL and SQLite), never PHP's `date()` (Fix
+round 1, M7). The Switch and Roll back buttons on `rout_import()` show
+only to a Super User or Admin (`[1, 2]`) — a `[Spaces] Admin` who is not
+also one of those still sees the import form, or the rollback screen's own
+text, just never the button itself (Fix round 1, M3).
 
 **Switch must refuse to run until Desk Reservations' own `facts`/`badges`
 declarations are gone** (`DeskReservations/config.php`, removed in Task 19,

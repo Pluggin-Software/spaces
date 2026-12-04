@@ -23,17 +23,30 @@ use estuaries\Settings;
  * step's own writes — everything an earlier step wrote (and recorded in
  * spaces_import_map) stays, so rollback() can always undo exactly what did
  * happen, reading the map alone, even from a Switch that stopped partway.
+ * `partial()` answers true for exactly that state (something to roll back,
+ * but SWITCHED_AT never set) — blockers() names it, and the screen
+ * (Concerns\Import::rout_import()/tools_html()) shows the rollback panel
+ * for it even though live() itself is still false.
  *
  * `rollback()` undoes steps 6 down to 1 in reverse, reading the same map
- * rows switch() wrote: Desk Reservations back on, the page and its menu
- * items put back, the redirects retired (deleted = 1, never removed),
+ * rows switch() wrote: Desk Reservations back on (its core_modules row —
+ * and is_published, NULL included — restored exactly), the page and its
+ * menu items put back, the redirects retired (deleted = 1, never removed),
  * dashboard placements and quick links put back, and the [Spaces] User
  * grants made at Switch revoked. It does NOT touch the importer's own rows
  * (desks, rooms, bookings, holidays, off-site days) or the Admin/Approver
  * grants Importer::run() made — those stay, so a later Switch only brings
  * in what is new rather than starting over, and nobody who was already a
  * Desk Reservations admin loses their Spaces role by rolling back someone
- * else's premature Switch.
+ * else's premature Switch. It reports `made_since`: the live bookings made
+ * in Spaces itself after the switch, with no importer map row — counts AND
+ * the rows themselves (kind, person, space, starts_at/ends_at), so the
+ * screen can list exactly what to make again elsewhere.
+ *
+ * The Spaces page's roles after Switch are the UNION of Desk Reservations'
+ * own page roles and the three [Spaces] role ids (decided; see
+ * unionRoles()) — rollback restores the page's PAGE_BEFORE roles exactly,
+ * never the union.
  *
  * Every write either goes in a map row recorded under its own `source`
  * (Importer's doc comment on Importer::SOURCES lists the exact vocabulary
@@ -126,7 +139,23 @@ final class Switchover
             $blockers[] = 'This site already uses Spaces.';
         }
 
+        if ($this->partial()) {
+            $blockers[] = 'A Switch stopped partway. Roll it back before switching again.';
+        }
+
         return $blockers;
+    }
+
+    /**
+     * A Switch stopped partway: steps committed and recorded in
+     * spaces_import_map (hasAnythingToRollBack()), but the last step
+     * (SWITCHED_AT) never ran — so switch() itself refuses to start again
+     * (blockers()) and rollback() must still be reachable from the screen
+     * even though live()/tools_html()'s own "switched" check is false.
+     */
+    public function partial(): bool
+    {
+        return Settings::get($this->core, self::SWITCHED_AT) === null && $this->hasAnythingToRollBack();
     }
 
     /**
@@ -152,18 +181,30 @@ final class Switchover
 
         // Step 1: bring in anything new, then grant [Spaces] User to
         // everyone Importer::user_grantees() names — never built into the
-        // importer's own run(), which grants only Admin/Approver.
+        // importer's own run(), which grants only Admin/Approver. Any
+        // problem either reports (Fix round 1, M5) goes on screen as its
+        // own step sentence, same as every problem the importer's own
+        // submit_import() already shows.
         $import_result = $this->importer->run($this->importer->default_room_type(), $this->importer->default_room_calendar());
         $new_bookings = (int) ($import_result['added']['desk_booking'] ?? 0) + (int) ($import_result['added']['room_booking'] ?? 0);
         $steps[] = 'Brought in ' . self::noun($new_bookings, 'booking', 'bookings') . ' made since the last run.';
+        foreach ($import_result['problems'] ?? [] as $problem) {
+            $steps[] = $problem;
+        }
 
-        $granted = $this->grantSpacesUser();
-        $steps[] = 'Gave ' . self::noun($granted, 'person', 'people') . ' the Spaces User role.';
+        $grant_result = $this->grantSpacesUser();
+        $steps[] = 'Gave ' . self::noun($grant_result['granted'], 'person', 'people') . ' the Spaces User role.';
+        foreach ($grant_result['problems'] as $problem) {
+            $steps[] = $problem;
+        }
 
         // Step 2: Meetings' room bookings, through the map only.
         $meetings = $this->rewriteMeetings();
         if (!$meetings['ok']) {
             return $this->stepFailed($steps, $meetings['message'] ?? 'could not move meeting room bookings to Spaces');
+        }
+        foreach ($meetings['skipped'] as $table) {
+            $steps[] = "{$table} does not have Spaces' columns yet, so its room bookings were left alone.";
         }
         if ($meetings['applicable']) {
             $steps[] = 'Moved ' . self::noun($meetings['moved'], 'meeting room booking', 'meeting room bookings') . ' to Spaces.';
@@ -206,8 +247,11 @@ final class Switchover
         }
         $steps[] = 'Desk Reservations is off. Nothing was deleted.';
 
-        // Step 7: done.
-        if (!Settings::set($this->core, self::SWITCHED_AT, date('Y-m-d H:i:s'))) {
+        // Step 7: done. The database's own clock (Fix round 1, M7), not
+        // PHP's: date_added on every row this Switch touched was stamped
+        // by the same database, and SELECT CURRENT_TIMESTAMP reads back in
+        // the same 'Y-m-d H:i:s' shape on both MySQL and SQLite.
+        if (!Settings::set($this->core, self::SWITCHED_AT, $this->dbNow())) {
             return $this->stepFailed($steps, 'could not record that Spaces is switched on');
         }
         self::forget();
@@ -221,11 +265,11 @@ final class Switchover
      * complete one. Never touches the importer's own rows or its
      * Admin/Approver grants.
      *
-     * @return array{ok:bool, steps: list<string>, made_since: array{desk:int, room:int, meetings:int}, message?:string}
+     * @return array{ok:bool, steps: list<string>, made_since: array{desk:int, room:int, meetings:int, rows: list<array{kind:string, person:string, space:string, starts_at:string, ends_at:string}>}, message?:string}
      */
     public function rollback(int $actor): array
     {
-        $empty_made_since = ['desk' => 0, 'room' => 0, 'meetings' => 0];
+        $empty_made_since = ['desk' => 0, 'room' => 0, 'meetings' => 0, 'rows' => []];
 
         if (!$this->actorIsSiteAdmin($actor)) {
             return ['ok' => false, 'steps' => [], 'made_since' => $empty_made_since, 'message' => 'Only a Super User or Admin may roll Spaces back.'];
@@ -284,11 +328,12 @@ final class Switchover
      * SWITCH, STEP BY STEP
      * ================================================================== */
 
-    private function grantSpacesUser(): int
+    /** @return array{granted:int, problems: list<string>} */
+    private function grantSpacesUser(): array
     {
         $role_id = $this->importer->roleId(Spaces::ROLE_USER, 'Spaces');
         if ($role_id <= 0) {
-            return 0;
+            return ['granted' => 0, 'problems' => []];
         }
 
         $problems = [];
@@ -297,7 +342,7 @@ final class Switchover
             $granted += $this->importer->grantOne($user_id, $role_id, $problems, self::SOURCE_ROLE_GRANT_SWITCH);
         }
 
-        return $granted;
+        return ['granted' => $granted, 'problems' => $problems];
     }
 
     /**
@@ -305,31 +350,54 @@ final class Switchover
      * (Importer::mapped() ignores new_id <= 0): asset_checkout_id ->
      * spaces_booking_id, room_assets_id -> room_spaces_id, independently of
      * each other — a row whose booking has no match still gets its new
-     * room id, and keeps its old asset_checkout_id either way.
+     * room id, and keeps its old asset_checkout_id either way. Each table
+     * is checked for both columns on its own (Fix round 1, M8): a site
+     * where `meetings` has them but `meeting_occurrences` does not (a
+     * half-finished Meetings upgrade) moves what it can and reports the
+     * other table skipped, rather than querying a column that is not
+     * there and reading a failed SELECT as "nothing to move" — readChecked()
+     * throws instead, so that failure stops this step rather than silently
+     * doing nothing.
+     *
+     * @return array{ok:bool, applicable?:bool, moved?:int, unmatched?:int, skipped?: list<string>, message?:string}
      */
     private function rewriteMeetings(): array
     {
         $db = $this->core->db;
+        $tables = [];
+        $skipped = [];
 
-        if (!$db->table_exists('meetings')
-            || !$db->column_exists('meetings', 'spaces_booking_id')
-            || !$db->column_exists('meetings', 'room_spaces_id')) {
-            return ['ok' => true, 'applicable' => false, 'moved' => 0, 'unmatched' => 0];
+        foreach (['meetings' => 'meetings_id', 'meeting_occurrences' => 'meeting_occurrences_id'] as $table => $pk) {
+            if (!$db->table_exists($table)) {
+                continue;
+            }
+
+            if (!$db->column_exists($table, 'spaces_booking_id') || !$db->column_exists($table, 'room_spaces_id')) {
+                $skipped[] = $table;
+
+                continue;
+            }
+
+            $tables[$table] = $pk;
+        }
+
+        if ($tables === []) {
+            return ['ok' => true, 'applicable' => false, 'moved' => 0, 'unmatched' => 0, 'skipped' => $skipped];
         }
 
         if (!$db->begin_transaction()) {
-            return ['ok' => false, 'message' => 'the import could not start a transaction; nothing was changed'];
+            return ['ok' => false, 'message' => 'could not start a transaction to move meeting room bookings; nothing was changed'];
         }
 
         $moved = 0;
         $unmatched = 0;
 
         try {
-            foreach (['meetings' => 'meetings_id', 'meeting_occurrences' => 'meeting_occurrences_id'] as $table => $pk) {
-                foreach ($db->select(
+            foreach ($tables as $table => $pk) {
+                foreach ($this->readChecked(
                     "SELECT {$pk} AS id, asset_checkout_id FROM {$table}
                       WHERE asset_checkout_id IS NOT NULL AND spaces_booking_id IS NULL"
-                ) ?: [] as $row) {
+                ) as $row) {
                     $new_booking = $this->importer->mapped('room_booking', (int) $row['asset_checkout_id']);
 
                     if ($new_booking === null) {
@@ -348,10 +416,10 @@ final class Switchover
                     $moved++;
                 }
 
-                foreach ($db->select(
+                foreach ($this->readChecked(
                     "SELECT {$pk} AS id, room_assets_id FROM {$table}
                       WHERE room_assets_id IS NOT NULL AND room_spaces_id IS NULL"
-                ) ?: [] as $row) {
+                ) as $row) {
                     $new_room = $this->importer->mapped('room', (int) $row['room_assets_id']);
 
                     if ($new_room === null) {
@@ -378,7 +446,7 @@ final class Switchover
             return ['ok' => false, 'message' => 'could not save the meeting room bookings'];
         }
 
-        return ['ok' => true, 'applicable' => true, 'moved' => $moved, 'unmatched' => $unmatched];
+        return ['ok' => true, 'applicable' => true, 'moved' => $moved, 'unmatched' => $unmatched, 'skipped' => $skipped];
     }
 
     /**
@@ -397,11 +465,19 @@ final class Switchover
     }
 
     /**
-     * Saves $P_s's own parent_id/page_order/roles to PAGE_BEFORE, gives it
-     * $P_dr's, unpublishes $P_dr, repoints person-made menu items at $P_s
-     * (map 'nav') and retires Desk Reservations' own synced ones (map
-     * 'nav_off'). With no $P_dr (a rooms-only site), $P_s just opens to
-     * everyone (roles '3').
+     * Saves $P_s's own parent_id/page_order/roles (and $P_dr's own
+     * is_published, NULL included — Fix round 1, M1) to PAGE_BEFORE, gives
+     * $P_s $P_dr's parent_id/page_order and the UNION of $P_dr's roles with
+     * the three [Spaces] role ids (decided, Fix round 1 I5 — stable order:
+     * Admin, Approver, User, config.php's own declared order; 1/2 are kept
+     * whenever either list already carries them, since union never drops
+     * anything $P_dr's own roles already had), unpublishes $P_dr, repoints
+     * person-made menu items at $P_s (map 'nav') and retires Desk
+     * Reservations' own synced ones (map 'nav_off'). With no $P_dr (a
+     * rooms-only site), $P_s keeps today's behavior — open to everyone
+     * ('3') — unioned with the same three Spaces role ids, so a role check
+     * that lists ids rather than relying on '3' meaning "anyone" still
+     * passes once this site later also has a Desk Reservations-shaped page.
      */
     private function movePage(array $pages): array
     {
@@ -415,14 +491,15 @@ final class Switchover
         }
 
         if (!$db->begin_transaction()) {
-            return ['ok' => false, 'message' => 'the import could not start a transaction; nothing was changed'];
+            return ['ok' => false, 'message' => 'could not start a transaction to move the page; nothing was changed'];
         }
 
         try {
             $before = json_encode([
-                'parent_id'  => (int) $sp['parent_id'],
-                'page_order' => $sp['page_order'] !== null ? (int) $sp['page_order'] : null,
-                'roles'      => (string) ($sp['roles'] ?? ''),
+                'parent_id'       => (int) $sp['parent_id'],
+                'page_order'      => $sp['page_order'] !== null ? (int) $sp['page_order'] : null,
+                'roles'           => (string) ($sp['roles'] ?? ''),
+                'dr_is_published' => $dr !== null ? $dr['is_published'] : null,
             ]);
 
             if (!Settings::set($this->core, self::PAGE_BEFORE, $before)) {
@@ -435,7 +512,7 @@ final class Switchover
                     [
                         'parent' => (int) $dr['parent_id'],
                         'order'  => $dr['page_order'],
-                        'roles'  => $dr['roles'],
+                        'roles'  => $this->unionRoles((string) ($dr['roles'] ?? '')),
                         'id'     => (int) $sp['core_pages_id'],
                     ]
                 )) {
@@ -476,7 +553,7 @@ final class Switchover
                     }
                 }
             } else {
-                if (!$db->update("UPDATE core_pages SET roles = '3' WHERE core_pages_id = :id", ['id' => (int) $sp['core_pages_id']])) {
+                if (!$db->update('UPDATE core_pages SET roles = :roles WHERE core_pages_id = :id', ['roles' => $this->unionRoles('3'), 'id' => (int) $sp['core_pages_id']])) {
                     throw new \RuntimeException('could not open the Spaces page');
                 }
             }
@@ -511,12 +588,11 @@ final class Switchover
             return ['ok' => true, 'count' => 0];
         }
 
-        $site_id = (int) ($this->core->site['core_sites_id'] ?? 0);
         $sp_url = rtrim((string) $sp['page_url'], '/');
         $count = 0;
 
         if (!$db->begin_transaction()) {
-            return ['ok' => false, 'message' => 'the import could not start a transaction; nothing was changed'];
+            return ['ok' => false, 'message' => 'could not start a transaction to add the redirects; nothing was changed'];
         }
 
         try {
@@ -525,7 +601,7 @@ final class Switchover
                 $dr_url = rtrim((string) $dr['page_url'], '/');
 
                 $id = (int) $db->insert_form([
-                    'core_sites_id' => $site_id,
+                    'core_sites_id' => (int) $dr['core_sites_id'],
                     'url_from'      => $dr_url,
                     'url_to'        => $sp_url,
                     'match_type'    => 'prefix',
@@ -548,7 +624,7 @@ final class Switchover
                 $checkout_url = rtrim((string) $checkout['page_url'], '/') . '/m~/room/reservation/addnew';
 
                 $id = (int) $db->insert_form([
-                    'core_sites_id' => $site_id,
+                    'core_sites_id' => (int) $checkout['core_sites_id'],
                     'url_from'      => $checkout_url,
                     'url_to'        => $sp_url . '/m~/rooms',
                     'match_type'    => 'exact',
@@ -594,7 +670,7 @@ final class Switchover
         [$dr_url, $sp_url, $checkout_url, $sp_rooms_url] = $this->urls($pages);
 
         if (!$db->begin_transaction()) {
-            return ['ok' => false, 'message' => 'the import could not start a transaction; nothing was changed'];
+            return ['ok' => false, 'message' => 'could not start a transaction to move the dashboard widget and quick links; nothing was changed'];
         }
 
         try {
@@ -686,18 +762,43 @@ final class Switchover
         }
     }
 
-    /** Checkout's own room address, matched exactly, before falling back to the Desk Reservations prefix. */
+    /**
+     * Checkout's own room address, matched exactly, before falling back to
+     * the Desk Reservations prefix — matched only at a path segment
+     * boundary (Fix round 1, I4): the url equals the prefix outright, or
+     * starts with the prefix followed by '/', '?' or '#'. A sibling page
+     * whose own url merely starts with the same characters
+     * ('/apps/desk-reservations-old') is left alone in both directions,
+     * since restorePlacementsAndQuickLinks() calls this with the arguments
+     * swapped to undo the same rewrite.
+     */
     private function rewriteUrl(string $url, ?string $from_prefix, string $to_prefix, ?string $exact_from, string $exact_to): ?string
     {
         if ($exact_from !== null && $url === $exact_from) {
             return $exact_to;
         }
 
-        if ($from_prefix !== null && $from_prefix !== '' && str_starts_with($url, $from_prefix)) {
+        if ($from_prefix !== null && $from_prefix !== '' && self::matchesPrefixSegment($url, $from_prefix)) {
             return $to_prefix . substr($url, strlen($from_prefix));
         }
 
         return null;
+    }
+
+    /** $url is $prefix itself, or $prefix followed by a '/', '?' or '#' — never a bare character-prefix match. */
+    private static function matchesPrefixSegment(string $url, string $prefix): bool
+    {
+        if ($url === $prefix) {
+            return true;
+        }
+
+        foreach (['/', '?', '#'] as $boundary) {
+            if (str_starts_with($url, $prefix . $boundary)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -713,7 +814,7 @@ final class Switchover
         $db = $this->core->db;
 
         if (!$db->begin_transaction()) {
-            return ['ok' => false, 'message' => 'the import could not start a transaction; nothing was changed'];
+            return ['ok' => false, 'message' => 'could not start a transaction to turn Desk Reservations off; nothing was changed'];
         }
 
         try {
@@ -751,28 +852,54 @@ final class Switchover
      * ROLLBACK, STEP BY STEP
      * ================================================================== */
 
+    /**
+     * Restores core_modules exactly (Modules::set_enabled() when there was
+     * a prior row; a direct DELETE when there was none, which
+     * set_enabled() cannot express), then re-reads is_enabled() to prove
+     * it landed (Fix round 1, M10) rather than trusting the write — the
+     * same reason turnDeskReservationsOff() re-checks its own write.
+     * Modules::enabled_map() is a private static cache that only
+     * set_enabled() itself refreshes; the direct DELETE path bypasses
+     * that, so forgetModulesEnabledCache() clears it first (Modules.php is
+     * core and read-only here, so there is no public method to ask for
+     * this — reflection on its own private static is the only way in).
+     */
     private function restoreModule(): array
     {
         $db = $this->core->db;
 
-        $row = $db->select('SELECT new_id FROM spaces_import_map WHERE source = :s AND old_id = 0', ['s' => self::SOURCE_MODULE], true);
-        if (!$row) {
-            return ['ok' => true];
-        }
-
-        $restore = (int) $row['new_id'];
-
         if (!$db->begin_transaction()) {
-            return ['ok' => false, 'message' => 'could not start a transaction; nothing was changed'];
+            return ['ok' => false, 'message' => 'could not start a transaction to turn Desk Reservations back on; nothing was changed'];
         }
 
         try {
+            $rows = $this->readChecked('SELECT new_id FROM spaces_import_map WHERE source = :s AND old_id = 0', ['s' => self::SOURCE_MODULE]);
+
+            if ($rows === []) {
+                $db->roll_back();
+
+                return ['ok' => true];
+            }
+
+            $restore = (int) $rows[0]['new_id'];
+
             if ($restore === -1) {
                 if (!$db->update('DELETE FROM core_modules WHERE module_name = :n', ['n' => 'DeskReservations'])) {
                     throw new \RuntimeException('could not remove the Desk Reservations switch row');
                 }
+
+                self::forgetModulesEnabledCache();
+
+                if ($this->readChecked('SELECT 1 FROM core_modules WHERE module_name = :n', ['n' => 'DeskReservations']) !== []) {
+                    throw new \RuntimeException('could not turn Desk Reservations back on');
+                }
             } else {
                 Modules::set_enabled($this->core, 'DeskReservations', $restore === 1);
+                self::forgetModulesEnabledCache();
+
+                if (Modules::is_enabled($this->core, 'DeskReservations') !== ($restore === 1)) {
+                    throw new \RuntimeException('could not turn Desk Reservations back on');
+                }
             }
 
             if (!$db->update('DELETE FROM spaces_import_map WHERE source = :s AND old_id = 0', ['s' => self::SOURCE_MODULE])) {
@@ -793,6 +920,28 @@ final class Switchover
         return ['ok' => true];
     }
 
+    /**
+     * Modules::enabled_map() is a private static cache, refreshed only by
+     * Modules::set_enabled()'s own write (Fix round 1, M10) — this class's
+     * direct DELETE FROM core_modules (restoring "no row at all", which
+     * set_enabled() itself cannot express) bypasses that, so is_enabled()
+     * would otherwise answer from a stale cache for the rest of the
+     * request. Modules.php is core and read-only here, so there is no
+     * public method to ask for this; reflection on its own private static
+     * is the only way to invalidate it from outside. Best effort: a
+     * failure here still leaves the re-check that follows it to catch a
+     * genuinely stale answer.
+     */
+    private static function forgetModulesEnabledCache(): void
+    {
+        try {
+            $prop = new \ReflectionProperty(Modules::class, 'enabled_map');
+            $prop->setAccessible(true);
+            $prop->setValue(null, null);
+        } catch (\Throwable) {
+        }
+    }
+
     private function restorePlacementsAndQuickLinks(): array
     {
         $db = $this->core->db;
@@ -801,11 +950,11 @@ final class Switchover
         $reverse_hidden = array_flip(self::HIDDEN_KEY_REWRITES);
 
         if (!$db->begin_transaction()) {
-            return ['ok' => false, 'message' => 'could not start a transaction; nothing was changed'];
+            return ['ok' => false, 'message' => 'could not start a transaction to move the dashboard widget and quick links back; nothing was changed'];
         }
 
         try {
-            foreach ($db->select('SELECT old_id, new_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_PLACEMENT]) ?: [] as $row) {
+            foreach ($this->readChecked('SELECT old_id, new_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_PLACEMENT]) as $row) {
                 if (!$db->update('UPDATE Dashboard SET widget_id = :old WHERE Dashboard_id = :id', ['old' => (int) $row['new_id'], 'id' => (int) $row['old_id']])) {
                     throw new \RuntimeException('could not move a dashboard placement back');
                 }
@@ -814,9 +963,10 @@ final class Switchover
                 throw new \RuntimeException('could not clear the placement map rows');
             }
 
-            foreach ($db->select('SELECT old_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_QL_HIDDEN]) ?: [] as $row) {
+            foreach ($this->readChecked('SELECT old_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_QL_HIDDEN]) as $row) {
                 $id = (int) $row['old_id'];
-                $current = $db->select('SELECT link_key FROM core_quicklinks_hidden WHERE core_quicklinks_hidden_id = :id', ['id' => $id], true);
+                $current_rows = $this->readChecked('SELECT link_key FROM core_quicklinks_hidden WHERE core_quicklinks_hidden_id = :id', ['id' => $id]);
+                $current = $current_rows[0] ?? null;
                 $old_key = $current ? ($reverse_hidden[$current['link_key']] ?? null) : null;
 
                 if ($old_key !== null && !$db->update('UPDATE core_quicklinks_hidden SET link_key = :old WHERE core_quicklinks_hidden_id = :id', ['old' => $old_key, 'id' => $id])) {
@@ -828,9 +978,10 @@ final class Switchover
             }
 
             foreach ([['core_quicklinks', 'core_quicklinks_id', self::SOURCE_QL_SITE], ['core_quicklinks_mine', 'core_quicklinks_mine_id', self::SOURCE_QL_MINE]] as [$table, $pk, $source]) {
-                foreach ($db->select('SELECT old_id FROM spaces_import_map WHERE source = :s', ['s' => $source]) ?: [] as $row) {
+                foreach ($this->readChecked('SELECT old_id FROM spaces_import_map WHERE source = :s', ['s' => $source]) as $row) {
                     $id = (int) $row['old_id'];
-                    $current = $db->select("SELECT url_link FROM {$table} WHERE {$pk} = :id", ['id' => $id], true);
+                    $current_rows = $this->readChecked("SELECT url_link FROM {$table} WHERE {$pk} = :id", ['id' => $id]);
+                    $current = $current_rows[0] ?? null;
                     $old_url = $current
                         ? $this->rewriteUrl((string) $current['url_link'], $sp_url, (string) $dr_url, $sp_rooms_url, (string) $checkout_url)
                         : null;
@@ -863,11 +1014,11 @@ final class Switchover
         $db = $this->core->db;
 
         if (!$db->begin_transaction()) {
-            return ['ok' => false, 'message' => 'could not start a transaction; nothing was changed'];
+            return ['ok' => false, 'message' => 'could not start a transaction to remove the redirects; nothing was changed'];
         }
 
         try {
-            foreach ($db->select('SELECT new_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_REDIRECT]) ?: [] as $row) {
+            foreach ($this->readChecked('SELECT new_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_REDIRECT]) as $row) {
                 if (!$db->update('UPDATE core_redirects SET deleted = 1 WHERE core_redirects_id = :id', ['id' => (int) $row['new_id']])) {
                     throw new \RuntimeException('could not retire a redirect');
                 }
@@ -890,44 +1041,65 @@ final class Switchover
         return ['ok' => true];
     }
 
+    /**
+     * Restores $P_s's parent_id/page_order/roles from PAGE_BEFORE even on
+     * a rooms-only site, where movePage() never wrote a 'page' map row at
+     * all (there was no $P_dr to unpublish or repoint menu items from) —
+     * Fix round 1, I2: looking the Spaces page up directly by module_id
+     * whenever there is no map row, rather than only when one exists, so
+     * a rooms-only Switch can still be rolled back. $P_dr's own
+     * is_published is restored to exactly what it was before Switch, NULL
+     * included (Fix round 1, M1), from PAGE_BEFORE's own 'dr_is_published'
+     * rather than hard-coded back to 1.
+     */
     private function restorePage(): array
     {
         $db = $this->core->db;
 
-        $map = $db->select('SELECT old_id, new_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_PAGE], true);
-
         if (!$db->begin_transaction()) {
-            return ['ok' => false, 'message' => 'could not start a transaction; nothing was changed'];
+            return ['ok' => false, 'message' => 'could not start a transaction to move the page back; nothing was changed'];
         }
 
         try {
-            $sp_id = $map ? (int) $map['new_id'] : null;
+            $map_rows = $this->readChecked('SELECT old_id, new_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_PAGE]);
+            $map = $map_rows[0] ?? null;
+
             $before_json = Settings::get($this->core, self::PAGE_BEFORE);
+            $before = $before_json !== null ? (json_decode($before_json, true) ?: []) : null;
 
-            if ($sp_id !== null && $before_json !== null) {
-                $before = json_decode($before_json, true) ?: [];
+            if ($before !== null) {
+                $sp_row = $map ? null : $this->spacesPageRow();
+                $sp_id = $map ? (int) $map['new_id'] : ($sp_row !== null ? (int) $sp_row['core_pages_id'] : null);
 
-                if (!$db->update(
-                    'UPDATE core_pages SET parent_id = :parent, page_order = :order, roles = :roles WHERE core_pages_id = :id',
-                    [
-                        'parent' => (int) ($before['parent_id'] ?? 0),
-                        'order'  => $before['page_order'] ?? null,
-                        'roles'  => (string) ($before['roles'] ?? ''),
-                        'id'     => $sp_id,
-                    ]
-                )) {
-                    throw new \RuntimeException("could not move the Spaces page back");
+                if ($sp_id !== null) {
+                    if (!$db->update(
+                        'UPDATE core_pages SET parent_id = :parent, page_order = :order, roles = :roles WHERE core_pages_id = :id',
+                        [
+                            'parent' => (int) ($before['parent_id'] ?? 0),
+                            'order'  => $before['page_order'] ?? null,
+                            'roles'  => (string) ($before['roles'] ?? ''),
+                            'id'     => $sp_id,
+                        ]
+                    )) {
+                        throw new \RuntimeException("could not move the Spaces page back");
+                    }
                 }
             }
 
             if ($map) {
                 $dr_id = (int) $map['old_id'];
+                // array_key_exists, never ?? (Fix round 1, M1): ?? cannot
+                // tell "recorded as NULL on purpose" from "never recorded
+                // at all" — both read as null through it — and a NULL
+                // is_published must come back as NULL, not silently
+                // become 1.
+                $restore_published = array_key_exists('dr_is_published', $before) ? $before['dr_is_published'] : 1;
 
-                if (!$db->update('UPDATE core_pages SET is_published = 1 WHERE core_pages_id = :id', ['id' => $dr_id])) {
+                if (!$db->update('UPDATE core_pages SET is_published = :pub WHERE core_pages_id = :id', ['pub' => $restore_published, 'id' => $dr_id])) {
                     throw new \RuntimeException('could not republish Desk Reservations');
                 }
 
-                foreach ($db->select('SELECT old_id, new_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_NAV]) ?: [] as $row) {
+                foreach ($this->readChecked('SELECT old_id, new_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_NAV]) as $row) {
                     if (!$db->update('UPDATE core_nav_items SET core_pages_id = :p WHERE core_nav_items_id = :id', ['p' => (int) $row['new_id'], 'id' => (int) $row['old_id']])) {
                         throw new \RuntimeException('could not repoint a menu item back');
                     }
@@ -936,7 +1108,7 @@ final class Switchover
                     throw new \RuntimeException('could not clear the menu map rows');
                 }
 
-                foreach ($db->select('SELECT old_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_NAV_OFF]) ?: [] as $row) {
+                foreach ($this->readChecked('SELECT old_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_NAV_OFF]) as $row) {
                     if (!$db->update('UPDATE core_nav_items SET is_active = 1 WHERE core_nav_items_id = :id', ['id' => (int) $row['old_id']])) {
                         throw new \RuntimeException('could not reactivate a menu item');
                     }
@@ -971,11 +1143,11 @@ final class Switchover
         $db = $this->core->db;
 
         if (!$db->begin_transaction()) {
-            return ['ok' => false, 'message' => 'could not start a transaction; nothing was changed'];
+            return ['ok' => false, 'message' => 'could not start a transaction to take back the Spaces User role; nothing was changed'];
         }
 
         try {
-            foreach ($db->select('SELECT old_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_ROLE_GRANT_SWITCH]) ?: [] as $row) {
+            foreach ($this->readChecked('SELECT old_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_ROLE_GRANT_SWITCH]) as $row) {
                 if (!$db->update('DELETE FROM user_roles_lu WHERE urlu_id = :id', ['id' => (int) $row['old_id']])) {
                     throw new \RuntimeException('could not take back a Spaces User grant');
                 }
@@ -1002,45 +1174,109 @@ final class Switchover
      * Bookings made in Spaces since the switch with no map row — so they
      * were made there directly, never in Desk Reservations or Checkout —
      * plus meetings whose new spaces_booking_id has no asset_checkout_id at
-     * all (made in Spaces through Meetings after the switch).
+     * all (made in Spaces through Meetings after the switch). Counts only
+     * LIVE bookings (deleted = 0, status booked or pending — Fix round 1,
+     * I3): a canceled one was never going to need remaking anywhere. The
+     * rows themselves (not just the counts) come back too, so the screen
+     * can list exactly what to make again, by hand, in Desk Reservations
+     * or Checkout.
      *
-     * @return array{desk:int, room:int, meetings:int}
+     * @return array{desk:int, room:int, meetings:int, rows: list<array{kind:string, person:string, space:string, starts_at:string, ends_at:string}>}
      */
     private function madeSince(string $switched_at): array
     {
         $db = $this->core->db;
 
-        $desk = $db->select(
-            "SELECT COUNT(*) AS n FROM spaces_bookings b JOIN spaces s ON s.spaces_id = b.spaces_id
-              WHERE s.kind = 'desk' AND b.date_added >= :at
+        $desk_rows = $db->select(
+            "SELECT b.user_id, b.users_external_id, b.starts_at, b.ends_at, s.name AS space_name, s.room_number, s.desk_number
+               FROM spaces_bookings b JOIN spaces s ON s.spaces_id = b.spaces_id
+              WHERE s.kind = 'desk' AND b.date_added >= :at AND b.deleted = 0 AND b.status IN ('booked', 'pending')
                 AND NOT EXISTS (SELECT 1 FROM spaces_import_map m WHERE m.source = 'desk_booking' AND m.new_id = b.spaces_bookings_id)",
-            ['at' => $switched_at],
-            true
-        );
+            ['at' => $switched_at]
+        ) ?: [];
 
-        $room = $db->select(
-            "SELECT COUNT(*) AS n FROM spaces_bookings b JOIN spaces s ON s.spaces_id = b.spaces_id
-              WHERE s.kind = 'room' AND b.date_added >= :at
+        $room_rows = $db->select(
+            "SELECT b.user_id, b.users_external_id, b.starts_at, b.ends_at, s.name AS space_name
+               FROM spaces_bookings b JOIN spaces s ON s.spaces_id = b.spaces_id
+              WHERE s.kind = 'room' AND b.date_added >= :at AND b.deleted = 0 AND b.status IN ('booked', 'pending')
                 AND NOT EXISTS (SELECT 1 FROM spaces_import_map m WHERE m.source = 'room_booking' AND m.new_id = b.spaces_bookings_id)",
-            ['at' => $switched_at],
-            true
-        );
+            ['at' => $switched_at]
+        ) ?: [];
 
-        $meetings = 0;
+        $meeting_rows = [];
         if ($db->table_exists('meetings') && $db->column_exists('meetings', 'spaces_booking_id')) {
-            $row = $db->select(
-                'SELECT COUNT(*) AS n FROM meetings WHERE spaces_booking_id IS NOT NULL AND asset_checkout_id IS NULL',
-                [],
-                true
-            );
-            $meetings = (int) ($row['n'] ?? 0);
+            $meeting_rows = $db->select(
+                "SELECT b.user_id, b.users_external_id, b.starts_at, b.ends_at, s.name AS space_name
+                   FROM meetings me
+                   JOIN spaces_bookings b ON b.spaces_bookings_id = me.spaces_booking_id
+                   JOIN spaces s ON s.spaces_id = b.spaces_id
+                  WHERE me.spaces_booking_id IS NOT NULL AND me.asset_checkout_id IS NULL
+                    AND b.deleted = 0 AND b.status IN ('booked', 'pending')"
+            ) ?: [];
+        }
+
+        $rows = [];
+        foreach ([['desk', 'desk', $desk_rows], ['room', 'room', $room_rows], ['meeting room', 'room', $meeting_rows]] as [$label, $space_kind, $set]) {
+            foreach ($set as $r) {
+                $rows[] = [
+                    'kind'      => $label,
+                    'person'    => $this->personName($r['user_id'] !== null ? (int) $r['user_id'] : null, $r['users_external_id'] !== null ? (int) $r['users_external_id'] : null),
+                    'space'     => Inventory::label([
+                        'kind'        => $space_kind,
+                        'name'        => $r['space_name'] ?? '',
+                        'room_number' => $r['room_number'] ?? '',
+                        'desk_number' => $r['desk_number'] ?? '',
+                    ]),
+                    'starts_at' => self::chicagoDateTime((string) $r['starts_at']),
+                    'ends_at'   => self::chicagoDateTime((string) $r['ends_at']),
+                ];
+            }
         }
 
         return [
-            'desk'     => (int) ($desk['n'] ?? 0),
-            'room'     => (int) ($room['n'] ?? 0),
-            'meetings' => $meetings,
+            'desk'     => count($desk_rows),
+            'room'     => count($room_rows),
+            'meetings' => count($meeting_rows),
+            'rows'     => $rows,
         ];
+    }
+
+    /** A person's display name: staff by user id, or a guest by external id; "someone" when neither finds anyone. */
+    private function personName(?int $user_id, ?int $users_external_id): string
+    {
+        if ($users_external_id) {
+            $row = $this->core->db->select('SELECT username FROM users_external WHERE users_external_id = :id', ['id' => $users_external_id], true);
+            $name = trim((string) ($row['username'] ?? ''));
+        } else {
+            $row = $user_id ? $this->core->db->select('SELECT user_first, user_last FROM users WHERE user_id = :id', ['id' => $user_id], true) : null;
+            $name = trim((string) ($row['user_first'] ?? '') . ' ' . (string) ($row['user_last'] ?? ''));
+        }
+
+        return $name !== '' ? $name : 'someone';
+    }
+
+    /**
+     * Chicago style (root CLAUDE.md, "Comms uses Chicago style"): "Dec. 4,
+     * 2026, 9:30 a.m.", no ":00" on the hour ("4 p.m.", not "4:00 p.m."),
+     * a.m./p.m. lower case with periods. '' for an unreadable value.
+     */
+    private static function chicagoDateTime(string $datetime): string
+    {
+        $ts = strtotime($datetime);
+        if ($ts === false) {
+            return '';
+        }
+
+        $months = [
+            1 => 'Jan.', 2 => 'Feb.', 3 => 'Mar.', 4 => 'Apr.', 5 => 'May', 6 => 'June',
+            7 => 'July', 8 => 'Aug.', 9 => 'Sept.', 10 => 'Oct.', 11 => 'Nov.', 12 => 'Dec.',
+        ];
+
+        $date = $months[(int) date('n', $ts)] . ' ' . date('j, Y', $ts);
+        $time = date('i', $ts) === '00' ? date('g', $ts) : date('g:i', $ts);
+        $time .= ' ' . (date('a', $ts) === 'am' ? 'a.m.' : 'p.m.');
+
+        return $date . ', ' . $time;
     }
 
     /** Any Switchover-sourced map row at all — a switch() that stopped before its last step still left some of these. */
@@ -1076,29 +1312,32 @@ final class Switchover
         return Authentication::is_allowed($ids, [1, 2]);
     }
 
+    /** Scoped to this request's own site (Fix round 1, M6) — a page lookup with no site filter could cross a satellite site's own pages. */
     private function spacesPageRow(): ?array
     {
         return $this->core->db->select(
-            "SELECT * FROM core_pages WHERE module_id = 'Spaces' AND deleted = 0 ORDER BY core_pages_id LIMIT 1",
-            [],
+            "SELECT * FROM core_pages WHERE module_id = 'Spaces' AND deleted = 0 AND core_sites_id = :site ORDER BY core_pages_id LIMIT 1",
+            ['site' => (int) ($this->core->site['core_sites_id'] ?? 0)],
             true
         ) ?: null;
     }
 
+    /** Scoped to this request's own site (Fix round 1, M6). */
     private function deskReservationsPageRow(): ?array
     {
         return $this->core->db->select(
-            "SELECT * FROM core_pages WHERE module_id = 'DeskReservations' AND deleted = 0 ORDER BY core_pages_id LIMIT 1",
-            [],
+            "SELECT * FROM core_pages WHERE module_id = 'DeskReservations' AND deleted = 0 AND core_sites_id = :site ORDER BY core_pages_id LIMIT 1",
+            ['site' => (int) ($this->core->site['core_sites_id'] ?? 0)],
             true
         ) ?: null;
     }
 
+    /** Scoped to this request's own site (Fix round 1, M6). */
     private function checkoutPageRow(): ?array
     {
         return $this->core->db->select(
-            "SELECT * FROM core_pages WHERE module_id = 'Checkout' AND deleted = 0 ORDER BY core_pages_id LIMIT 1",
-            [],
+            "SELECT * FROM core_pages WHERE module_id = 'Checkout' AND deleted = 0 AND core_sites_id = :site ORDER BY core_pages_id LIMIT 1",
+            ['site' => (int) ($this->core->site['core_sites_id'] ?? 0)],
             true
         ) ?: null;
     }
@@ -1131,6 +1370,84 @@ final class Switchover
             'INSERT INTO spaces_import_map (source, old_id, new_id, imported_at, adopted) VALUES (:source, :old_id, :new_id, :at, 0)',
             ['source' => $source, 'old_id' => $old_id, 'new_id' => $new_id, 'at' => date('Y-m-d H:i:s')]
         );
+    }
+
+    /**
+     * $dr_roles_csv's own role ids, UNION the three [Spaces] role ids
+     * (Fix round 1, I5, decided) — stable order: $dr_roles_csv's own ids
+     * first, in the order they were already in (so 1/2 stay exactly where
+     * a Desk Reservations page already had them), then any of the three
+     * Spaces role ids not already present, in config.php's own declared
+     * order (Admin, Approver, User). A rooms-only site (no $P_dr) calls
+     * this with '3' in place of a page's own roles, so the result keeps
+     * today's "open to everyone" behavior while also naming the Spaces
+     * role ids explicitly, for anything that checks a role id rather than
+     * relying on '3' meaning "anyone signed in".
+     */
+    private function unionRoles(string $dr_roles_csv): string
+    {
+        $union = array_values(array_unique(array_filter(
+            array_map('trim', explode(',', $dr_roles_csv)),
+            static fn (string $v): bool => $v !== ''
+        )));
+
+        foreach ([Spaces::ROLE_ADMIN, Spaces::ROLE_APPROVER, Spaces::ROLE_USER] as $role_name) {
+            $id = $this->importer->roleId($role_name, 'Spaces');
+            if ($id > 0 && !in_array((string) $id, $union, true)) {
+                $union[] = (string) $id;
+            }
+        }
+
+        return implode(',', $union);
+    }
+
+    /**
+     * The database's own clock (Fix round 1, M7): SELECT CURRENT_TIMESTAMP
+     * reads back in 'Y-m-d H:i:s' on both MySQL and SQLite, so SWITCHED_AT
+     * is stamped by the same clock date_added already is, never PHP's own
+     * (which could disagree with the database's, however slightly).
+     * Falls back to PHP's own date() only if the database cannot even
+     * answer SELECT CURRENT_TIMESTAMP — never leaves SWITCHED_AT unset for
+     * that.
+     */
+    private function dbNow(): string
+    {
+        $row = $this->core->db->select('SELECT CURRENT_TIMESTAMP AS now', [], true);
+
+        return (string) ($row['now'] ?? date('Y-m-d H:i:s'));
+    }
+
+    /**
+     * A select that cannot fail quietly (Fix round 1, M8/M11):
+     * DB::select() answers [] on a genuine statement error the same way it
+     * does for "no rows" — the error itself only ever lands in
+     * $db->error_array, never thrown — so a rollback step reading
+     * spaces_import_map through a bare $db->select(...) ?: [] cannot tell
+     * a truly empty result from a failed read, and would otherwise go on
+     * to delete that source's map rows having restored nothing from them.
+     * Mirrors Conference\TrackPicks::read_checked().
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function readChecked(string $sql, array $bind = []): array
+    {
+        $db = $this->core->db;
+        $before = $db->error_array;
+        $db->error_array = null;
+
+        try {
+            $rows = $db->select($sql, $bind);
+            $failed = !empty($db->error_array);
+        } finally {
+            $now = $db->error_array;
+            $db->error_array = $before === null && $now === null ? null : array_replace($before ?? [], $now ?? []);
+        }
+
+        if ($failed) {
+            throw new \RuntimeException('could not read a row this step needed');
+        }
+
+        return is_array($rows) ? $rows : [];
     }
 
     /** @return array{ok:false, steps: list<string>, message: string} */
