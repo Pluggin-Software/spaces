@@ -266,9 +266,12 @@ class Spaces extends Modules implements ModulesInterface
                         'values' => ['desk' => 'Desk', 'room' => 'Room'],
                     ],
                 ],
+                //radio buttons, not a select_drop: its opening blank saved
+                //approval '' (checkpoint B); nothing picked posts nothing,
+                //and the column's default, 'never', applies
                 'approval' => [
                     'input_prefs' => [
-                        'type'   => 'select_drop',
+                        'type'   => 'radiobuttons',
                         'values' => ['never' => 'Never', 'overnight' => 'When it runs overnight', 'always' => 'Always'],
                     ],
                 ],
