@@ -41,6 +41,7 @@ class Spaces extends Modules implements ModulesInterface
     use Concerns\Rooms;
     use Concerns\Mine;
     use Concerns\ReportScreens;
+    use Concerns\Guide;
 
     /*
      * generate_standard_holidays is the Holidays admin screen's generator

@@ -1,0 +1,20 @@
+{# Guide partial: where things are. First in every guide, moved and
+   extended from Desk Reservations' own guide-paths.twig (1.16.1).
+   Rendered by Concerns\Guide::guide_html() and mailed inside the theme's
+   email wrapper, so styling is inline and deliberately minimal.
+   page_url is the booking page; base_url is the same with the module
+   marker, which the admin and approvals screens hang off. #}
+<h3 style="margin:24px 0 8px; font-size:16px;">Finding your way</h3>
+<p style="margin:0 0 12px;">
+    Spaces is for booking a desk in the office for a day or a room for a
+    meeting, and for seeing who else will be in. Everything happens on one
+    page, <a href="{{ page_url|e('html_attr') }}">{{ page_url|e }}</a>, which
+    is also in the menu under <strong>Apps</strong> as <em>Spaces</em>, across
+    three tabs: <strong>Desks</strong>, <strong>Rooms</strong> and
+    <strong>My bookings</strong>.
+</p>
+<p style="margin:0 0 12px;">
+    Your dashboard has a <strong>Spaces</strong> panel listing what is coming
+    up next — a desk day, a room booking or an off-site day — with an
+    <em>Open Spaces</em> button that takes you there.
+</p>

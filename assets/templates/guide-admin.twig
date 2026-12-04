@@ -1,0 +1,112 @@
+{# Guide partial: managing desks, rooms and holidays, moved from Desk
+   Reservations' own guide-admin.twig (1.16.1) and gaining rooms, settings
+   and reports. Goes to [Spaces] Admin (Concerns\Guide). #}
+<h3 style="margin:24px 0 8px; font-size:16px;">Managing the desks and rooms</h3>
+
+<p style="margin:0 0 12px;">
+    A <em>Manage</em> button at the top right of the Desks and Rooms tabs
+    (also in the menu, under <em>Spaces</em>, as <em>Desks and rooms</em>)
+    opens the full list at
+    <a href="{{ base_url|e('html_attr') }}/manage">{{ base_url|e }}/manage</a>,
+    with an <em>Add space</em> button. This is where every desk and room
+    people book is described.
+</p>
+
+<p style="margin:0 0 8px;">Each desk carries:</p>
+<ul style="margin:0 0 12px; padding-left:20px;">
+    <li style="margin-bottom:6px;"><strong>Room number and desk number</strong>: together they make the desk's name in the table, so 103 and b appear as 103-b</li>
+    <li style="margin-bottom:6px;"><strong>Standing desk, monitors, desktop computer</strong>: these draw the icons people choose by, so a desk described wrongly is a desk somebody books by mistake</li>
+    <li style="margin-bottom:6px;"><strong>Comments</strong>: shown as a note under the table, with <em>See note below</em> on the desk</li>
+    <li style="margin-bottom:6px;"><strong>Desk owner</strong>: leave it empty for a desk anyone can book. Naming somebody makes it theirs: their name appears on it, nobody else can book it, and each day shows whether they are in</li>
+</ul>
+
+<p style="margin:0 0 8px;">Each room carries:</p>
+<ul style="margin:0 0 12px; padding-left:20px;">
+    <li style="margin-bottom:6px;"><strong>Name and capacity</strong></li>
+    <li style="margin-bottom:6px;"><strong>Approval</strong>: never (every booking is confirmed right away), overnight (only a booking that crosses midnight waits for an approver) or always (every booking waits)</li>
+    <li style="margin-bottom:6px;"><strong>Roles</strong>: leave it empty for a room anyone with a Spaces role may book, or name a role to limit it</li>
+    <li style="margin-bottom:6px;"><strong>Google Calendar</strong>: each room's own calendar for its bookings, separate from the desk calendar on Settings</li>
+</ul>
+
+<p style="margin:0 0 12px;">
+    Assigning a desk owner has a second effect worth knowing: that person
+    can then only book their own desk, and every other desk shows <em>Not
+    available</em> to them. Giving somebody a desk takes away their run of
+    the others.
+</p>
+
+<p style="margin:0 0 12px; color:#555;">
+    A desk or room that makes up the current office cannot be deleted, only
+    edited; the bin is there for ones added later. A space added here
+    appears straight away, and waits beside the plan until you place it; one
+    removed here is no longer drawn on the plan.
+</p>
+
+<p style="margin:0 0 12px;">
+    <strong>Your floor plan.</strong> Press Arrange plan under the plan to add a picture of your office, drag each desk and room onto it and save. Positions are kept as a share of the picture, so the plan fits any screen.
+</p>
+
+<h3 style="margin:24px 0 8px; font-size:16px;">Holidays</h3>
+
+<p style="margin:0 0 12px;">
+    A <em>Holidays</em> button sits beside <em>Manage</em> and opens the
+    holiday list at
+    <a href="{{ base_url|e('html_attr') }}/holidays">{{ base_url|e }}/holidays</a>.
+    A date in this list is taken out of the bookable week: that day's column
+    says <em>Office closed</em>, nobody can book a desk or a room on it, and
+    anything already booked on it is removed.
+</p>
+
+<p style="margin:0 0 12px;">
+    A holiday is just a date, so there is one field and no name attached to
+    it. Add the office closures for the year ahead and they take care of
+    themselves as the weeks roll past.
+</p>
+
+<p style="margin:0 0 12px;">
+    <strong>Add the standard holidays</strong> at the top of that screen
+    lists the nine that fall on a date a rule can work out: New Year's Day,
+    Martin Luther King Day, Memorial Day, Juneteenth, Independence Day,
+    Labor Day, Thanksgiving and the day after it, and Christmas Day &mdash;
+    each with its own checkbox, ticked by default. Untick any your office
+    stays open for, pick a year, and press <em>Add them</em>. One that lands
+    on a weekend moves back to the Friday or on to the Monday. Pressing it
+    twice is safe: a date can only appear on the list once, and anything
+    already there is left alone.
+</p>
+
+<p style="margin:0 0 12px;">
+    <strong>It cannot do the rest, and that is not an oversight.</strong>
+    Many employers bank a holiday or two into late December and pick the
+    date afresh each year; breaks, administrative leave and days tied to an
+    election move as well, and not always by the same rule from one year to
+    the next. Add those by hand below, typically once a year when the new
+    calendar is published.
+</p>
+
+<p style="margin:0 0 12px; color:#555;">
+    Deleting a holiday puts the day back immediately, desks and rooms and
+    all. Only weekdays are ever shown, so a holiday that falls on a Saturday
+    or Sunday makes no visible difference; it is harmless to add, and does
+    nothing.
+</p>
+
+<h3 style="margin:24px 0 8px; font-size:16px;">Settings</h3>
+
+<p style="margin:0 0 12px;">
+    A <em>Settings</em> button beside <em>Manage</em> opens
+    <a href="{{ base_url|e('html_attr') }}/settings">{{ base_url|e }}/settings</a>,
+    where the Google Calendar for desk bookings is set: each desk booking is
+    copied to it as an all-day event. Leave it blank for no calendar events
+    at all. A room's own calendar is set on the room itself, on Manage.
+</p>
+
+<h3 style="margin:24px 0 8px; font-size:16px;">Reports</h3>
+
+<p style="margin:0 0 12px;">
+    <em>Your report</em>, above the desk table, opens the Reports page: how
+    full the office is, how often each person is in or off-site, and how
+    much each room is used, with a PDF and a CSV to download. Everyone sees
+    their own numbers there; an admin can also see the whole office, or
+    anyone by name.
+</p>

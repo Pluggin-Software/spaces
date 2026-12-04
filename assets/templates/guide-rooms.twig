@@ -1,0 +1,49 @@
+{# Guide partial: the Rooms and My bookings tabs, and booking for a guest.
+   Goes to every holder of a Spaces role — booking a room is open to anyone
+   who can book a desk, not an admin-only thing (Concerns\Guide). New in
+   1.0.0: Desk Reservations had no rooms. #}
+<h3 style="margin:24px 0 8px; font-size:16px;">Booking a room</h3>
+
+<p style="margin:0 0 12px;">
+    The <strong>Rooms</strong> tab, at
+    <a href="{{ base_url|e('html_attr') }}/rooms">{{ base_url|e }}/rooms</a>,
+    books a conference room for a window of time. Pick a date, a start and
+    end time — or press <em>Ends on another day</em> for a booking that runs
+    overnight — then pick a free room from the list below and press
+    <strong>Book</strong>. A reason is optional, and helps whoever approves
+    an overnight request.
+</p>
+
+<p style="margin:0 0 12px;">
+    A room marked <em>Needs approval</em> still holds the room for your
+    window right away; an approver's decision follows, by email, before the
+    booking is confirmed. A room that is busy for your window shows when it
+    frees up instead of a Book button, so there is no overlap to refuse —
+    the room simply is not offered.
+</p>
+
+<h3 style="margin:24px 0 8px; font-size:16px;">Guests</h3>
+
+<p style="margin:0 0 12px;">
+    A desk or a room can be booked for a visitor the same way as for a
+    colleague: press <strong>Change</strong> on either tab and give their
+    email address and name instead of picking a name from the list. A guest
+    booked for the first time is added, and their bookings say
+    <em>(guest)</em> so nobody mistakes the name for staff.
+</p>
+
+<h3 style="margin:24px 0 8px; font-size:16px;">My bookings</h3>
+
+<p style="margin:0 0 12px;">
+    The <strong>My bookings</strong> tab lists your own desk days and room
+    bookings, and anyone you booked as a guest, with <em>Upcoming</em> and
+    <em>Past</em> tabs of its own, searchable and sortable. Each row's
+    &#8943; menu has a <strong>Cancel</strong> button — the same cancel as
+    the Desks and Rooms tabs' own, just gathered in one place.
+</p>
+
+<p style="margin:0 0 12px; color:#555;">
+    A room still waiting for an approver shows <em>Waiting for approval</em>
+    here and on your dashboard panel; it is canceled the same way as a
+    confirmed one, which also withdraws the request.
+</p>

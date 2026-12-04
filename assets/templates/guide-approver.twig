@@ -1,0 +1,34 @@
+{# Guide partial: approving overnight room bookings, adapted from Checkout's
+   own guide-approver.twig, narrowed to rooms (Spaces has no vehicles). Goes
+   to [Spaces] Approver and admins (Concerns\Guide). #}
+<h3 style="margin:24px 0 8px; font-size:16px;">Approving overnight bookings</h3>
+
+<p style="margin:0 0 12px;">
+    An <em>Approvals</em> button appears on the Rooms tab for approvers and
+    admins, at
+    <a href="{{ base_url|e('html_attr') }}/approvals">{{ base_url|e }}/approvals</a>.
+    Only requests still waiting on a decision are listed, so an empty page
+    means there is nothing outstanding. You are emailed when a new one
+    arrives rather than having to watch it.
+</p>
+
+<p style="margin:0 0 12px;">
+    Only a room booking that runs overnight reaches you, unless a room is
+    set to need approval every time it is booked — anything starting and
+    ending on the same day is confirmed without anyone's approval. Each
+    entry shows when it is for, the room, who it is for, any reason they
+    gave, and whether it clashes with another booking.
+</p>
+
+<p style="margin:0 0 12px;">
+    <em>Approve</em> releases the booking and tells the requester.
+    <em>Deny&hellip;</em> asks you why, and that is what they see in the
+    email and on their own bookings — it is the only explanation they get,
+    so make it one they can act on.
+</p>
+
+<p style="margin:0 0 12px; color:#555;">
+    The room is held from the moment it is requested, not from the moment
+    you approve it, so a request left sitting keeps the room looking
+    booked. Denying a request you are not going to approve frees it again.
+</p>
