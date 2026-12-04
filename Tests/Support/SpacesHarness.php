@@ -172,6 +172,17 @@ trait SpacesHarness
 
     protected function tearDownSpaces(): void
     {
+        // A test that deliberately provokes a genuine DB failure (Fix round
+        // 1's C1 tests) leaves $this->db->error_array populated; Core's
+        // real __destruct() logs it (a core_logger write this harness's
+        // database has no business receiving) and unsets it the same way —
+        // left set, the constructorless $this->core's own __destruct() does
+        // this anyway, but after $_SESSION has already been restored above
+        // on a LATER test, which is where "Undefined array key db_hits"
+        // (DB::query() incrementing a key tearDownSpaces() just cleared)
+        // was coming from.
+        unset($this->db->error_array);
+
         $_SESSION = $this->saved_session ?? [];
         $this->saved_session = null;
 

@@ -5,6 +5,7 @@ namespace estuaries_modules\Spaces\Tests;
 
 use estuaries\Core;
 use estuaries\Settings;
+use estuaries_modules\Spaces\DeskBookings;
 use estuaries_modules\Spaces\Importer;
 use estuaries_modules\Spaces\Tests\Support\RecordingCalendar;
 use estuaries_modules\Spaces\Tests\Support\SpacesHarness;
@@ -51,6 +52,32 @@ final class ImporterTest extends TestCase
     private function importer(): Importer
     {
         return new Importer($this->core);
+    }
+
+    /**
+     * Makes the next, and every subsequent, insert into $table whose
+     * $column equals $sentinel fail — a genuine SQLite trigger abort,
+     * caught by DB::query() exactly as a real constraint violation or a
+     * full disk would be (root CLAUDE.md, "DB does not throw on bad SQL"),
+     * for C1's fix-round tests. SqliteDB is final (cannot be subclassed
+     * into a decorating test double), so the failure is injected at the
+     * database level instead: the fixture row this test wants to fail
+     * carries $sentinel in $column, and every other row is untouched.
+     */
+    private function failInsertsInto(string $table, string $column, string $sentinel): void
+    {
+        $this->db->exec(
+            "CREATE TRIGGER fail_{$table}_{$column}
+             BEFORE INSERT ON {$table}
+             WHEN NEW.{$column} = '{$sentinel}'
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END"
+        );
+    }
+
+    /** Lifts an earlier failInsertsInto(), for a test whose second run must succeed. */
+    private function stopFailingInsertsInto(string $table, string $column): void
+    {
+        $this->db->exec("DROP TRIGGER IF EXISTS fail_{$table}_{$column}");
     }
 
     /**
@@ -183,7 +210,8 @@ final class ImporterTest extends TestCase
         int $requires_auth = 0,
         int $authorized = 0,
         ?string $deny = null,
-        int $deleted = 0
+        int $deleted = 0,
+        ?int $indefinite_lease = null
     ): void {
         $row = [
             'asset_checkout_id'  => $id,
@@ -193,7 +221,12 @@ final class ImporterTest extends TestCase
             'users_external_id'  => 0,
             'from_date'          => $from,
             'to_date'            => $to,
-            'indefinite_lease'   => $to === null ? 1 : 0,
+            // AssetManager's unassign_asset() ENDS an indefinite lease by
+            // setting to_date and leaving indefinite_lease at 1 — a real
+            // row can therefore have both a to_date AND indefinite_lease
+            // = 1 (Fix round 1 finding I1), which $indefinite_lease lets a
+            // test build directly rather than only through $to === null.
+            'indefinite_lease'   => $indefinite_lease ?? ($to === null ? 1 : 0),
             'checkout_reason'    => 'Meeting',
             'requires_auth'      => $requires_auth,
             'authorized_user_id' => $authorized,
@@ -297,25 +330,78 @@ final class ImporterTest extends TestCase
         self::assertNull($this->rows('SELECT google_event_id FROM spaces_bookings')[0]['google_event_id']);
     }
 
-    public function testRolesAreMapped(): void
+    /**
+     * Fix round 1, finding I3 (decided): run() grants ONLY [Spaces] Admin
+     * and [Spaces] Approver — [Spaces] User waits for Switchover's own
+     * Switch (Task 15), which will call user_grantees() rather than this.
+     */
+    public function testADeskReservationsAdminHolderGetsOnlySpacesAdmin(): void
+    {
+        $this->drRoles();
+        $this->grant(41, 50);
+
+        $result = $this->importer()->run(null, '');
+
+        self::assertTrue($this->holds(41, 900), 'DR Admin holder becomes Spaces Admin');
+        self::assertFalse($this->holds(41, 901), 'the importer no longer grants Spaces User itself');
+        self::assertFalse($this->holds(41, 902));
+        self::assertSame(1, $result['roles']);
+    }
+
+    public function testACheckoutApproverHolderGetsOnlySpacesApprover(): void
+    {
+        $this->drRoles();
+        $this->grant(42, 60);
+
+        $result = $this->importer()->run(null, '');
+
+        self::assertTrue($this->holds(42, 902), 'Checkout Approver holder becomes Spaces Approver');
+        self::assertFalse($this->holds(42, 900));
+        self::assertFalse($this->holds(42, 901), 'the importer no longer grants Spaces User itself');
+        self::assertSame(1, $result['roles']);
+    }
+
+    public function testADeskReservationsUserHolderGetsNothingFromRunButIsAGrantee(): void
+    {
+        $this->drRoles();
+        $this->grant(43, 51); // [Desk Reservations] User
+
+        $result = $this->importer()->run(null, '');
+
+        self::assertFalse($this->holds(43, 900));
+        self::assertFalse($this->holds(43, 901));
+        self::assertFalse($this->holds(43, 902));
+        self::assertSame(0, $result['roles']);
+        self::assertContains(43, $this->importer()->user_grantees());
+    }
+
+    public function testASecondRunGrantsNothingTwice(): void
     {
         $this->drRoles();
         $this->grant(41, 50);
         $this->grant(42, 60);
-        $this->drPage('51');
 
-        $this->importer()->run(null, '');
+        $first = $this->importer()->run(null, '');
+        self::assertSame(2, $first['roles']);
 
-        self::assertTrue($this->holds(41, 900), 'DR Admin holder becomes Spaces Admin');
-        self::assertTrue($this->holds(42, 902), 'Checkout Approver holder becomes Spaces Approver');
-        self::assertTrue($this->holds(42, 901) && $this->holds(41, 901), 'both become Spaces User too');
-
-        self::assertSame(0, $this->importer()->run(null, '')['roles'], 'a second run grants nothing twice');
+        $second = $this->importer()->run(null, '');
+        self::assertSame(0, $second['roles'], 'a second run grants nothing twice');
     }
 
-    public function testEveryoneSignedInBecomesAUserWhenTheOldPageWasOpenToEveryone(): void
+    /** Fix round 1: "holders of each listed role" is exercised with someone actually holding a role the page lists (not blank, not '3'). */
+    public function testUserGranteesIncludesHoldersOfARoleNamedOnThePage(): void
     {
-        $this->drPage('3');
+        $this->drRoles();
+        $this->drPage('51');
+        $this->grant(46, 51); // holds [Desk Reservations] User, which the page also names
+
+        self::assertContains(46, $this->importer()->user_grantees());
+    }
+
+    /** Fix round 1: a blank page roles means every active, not-deleted account — exercised against user_grantees(), never run() (I3 decision). */
+    public function testUserGranteesIncludesEveryoneWhenTheOldPageWasOpenToEveryone(): void
+    {
+        $this->drPage('');
         $this->db->insert(
             'INSERT INTO user_registry (user_id, username, user_email, active, deleted) VALUES (:id, :u, :e, 1, 0)',
             ['id' => 71, 'u' => 'one', 'e' => 'one@example.com']
@@ -329,12 +415,51 @@ final class ImporterTest extends TestCase
             ['id' => 73, 'u' => 'three', 'e' => 'three@example.com']
         );
 
-        $result = $this->importer()->run(null, '');
+        $grantees = $this->importer()->user_grantees();
 
-        self::assertSame(2, $result['roles']);
-        self::assertTrue($this->holds(71, 901));
-        self::assertTrue($this->holds(72, 901));
-        self::assertFalse($this->holds(73, 901), 'an inactive account is not granted');
+        self::assertContains(71, $grantees);
+        self::assertContains(72, $grantees);
+        self::assertNotContains(73, $grantees, 'an inactive account is not a grantee');
+
+        self::assertSame(0, $this->importer()->run(null, '')['roles'], 'run() grants nothing from the old page');
+    }
+
+    /** Fix round 1: '3' (Authenticated User) listed among other roles also means everyone, same as a blank list. */
+    public function testUserGranteesTreatsRoleThreeTheSameAsBlank(): void
+    {
+        $this->drPage('3');
+        $this->db->insert(
+            'INSERT INTO user_registry (user_id, username, user_email, active, deleted) VALUES (71, \'one\', \'one@example.com\', 1, 0)'
+        );
+
+        self::assertContains(71, $this->importer()->user_grantees());
+    }
+
+    /**
+     * Fix round 1: grantFromOldPage()/oldPageUserIds() must union EVERY
+     * live Desk Reservations page, not just one. Role 70 is named on the
+     * deleted page ONLY — unlike 50/51/60, it is none of the four roles
+     * user_grantees() also unions directly, so the only way holder 48
+     * could become a grantee is through that page, and it must not.
+     */
+    public function testUserGranteesUnionsEveryLiveDeskReservationsPage(): void
+    {
+        $this->drRoles();
+        $this->insertRow('user_roles', ['user_roles_id' => 70, 'role_name' => '[Some Dept] Staff', 'app_owner' => 'DeskReservations', 'deleted' => 0]);
+
+        $this->insertRow('core_pages', ['core_sites_id' => 1, 'module_id' => 'DeskReservations', 'roles' => '51', 'deleted' => 0]);
+        $this->insertRow('core_pages', ['core_sites_id' => 1, 'module_id' => 'DeskReservations', 'roles' => '60', 'deleted' => 0]);
+        $this->insertRow('core_pages', ['core_sites_id' => 1, 'module_id' => 'DeskReservations', 'roles' => '70', 'deleted' => 1]); // deleted: must not count
+
+        $this->grant(46, 51);
+        $this->grant(47, 60);
+        $this->grant(48, 70);
+
+        $grantees = $this->importer()->user_grantees();
+
+        self::assertContains(46, $grantees, 'page 1 role');
+        self::assertContains(47, $grantees, 'page 2 role');
+        self::assertNotContains(48, $grantees, 'a deleted page never counts');
     }
 
     public function testTheSummaryReadsLikeASentence(): void
@@ -355,12 +480,55 @@ final class ImporterTest extends TestCase
         self::assertSame(
             '19 desks, 2 rooms, 1,204 bookings, and nothing new since last time.',
             Importer::summary([
-                'added'    => ['desk_booking' => 0],
-                'total'    => ['desk' => 19, 'room' => 2, 'desk_booking' => 1000, 'room_booking' => 204],
-                'roles'    => 0,
-                'problems' => [],
+                'added'        => ['desk_booking' => 0],
+                'total'        => ['desk' => 19, 'room' => 2, 'desk_booking' => 1000, 'room_booking' => 204],
+                'roles'        => 0,
+                'problems'     => [],
+                // only a run AFTER the first says "since last time" (Fix round 1 minor).
+                'had_previous' => true,
             ])
         );
+    }
+
+    /** Fix round 1 minor: on the very first run ever (nothing was ever mapped before it), there is no "last time" to refer to. */
+    public function testTheSummaryOmitsTheNothingNewClauseOnTheVeryFirstRun(): void
+    {
+        self::assertSame(
+            '0 desks, 0 rooms, 0 bookings.',
+            Importer::summary([
+                'added'        => [],
+                'total'        => [],
+                'roles'        => 0,
+                'problems'     => [],
+                'had_previous' => false,
+            ])
+        );
+    }
+
+    /** Fix round 1 minor: "N new" counts only desks, rooms and bookings — never holidays or off-site days, which the sentence itself never mentions. */
+    public function testTheSummaryCountsOnlyDesksRoomsAndBookingsAsNew(): void
+    {
+        self::assertSame(
+            '0 desks, 0 rooms, 0 bookings, and nothing new since last time.',
+            Importer::summary([
+                'added'        => ['holiday' => 5, 'offsite' => 3],
+                'total'        => [],
+                'roles'        => 0,
+                'problems'     => [],
+                'had_previous' => true,
+            ])
+        );
+    }
+
+    public function testHadPreviousIsFalseOnTheFirstRunAndTrueAfter(): void
+    {
+        $this->drDesk(1, '0101', 'A');
+
+        $first = $this->importer()->run(null, '');
+        self::assertFalse($first['had_previous']);
+
+        $second = $this->importer()->run(null, '');
+        self::assertTrue($second['had_previous']);
     }
 
     public function testSettingsCopyOnceAndNeverOverwriteSpaces(): void
@@ -422,6 +590,46 @@ final class ImporterTest extends TestCase
         self::assertSame(0, (int) $this->rows('SELECT COUNT(*) AS n FROM spaces_bookings')[0]['n']);
     }
 
+    /**
+     * Fix round 1, finding I1: AssetManager's unassign_asset() ENDS an
+     * indefinite lease by setting to_date and leaving indefinite_lease at
+     * 1 — a row with a real to_date is still an owner assignment, not a
+     * booking, and must be skipped and reported the same as an open one.
+     */
+    public function testAnEndedIndefiniteLeaseWithAToDateIsReportedNotImported(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->asset(7, 3, 'Board Room');
+        $this->checkoutRow(
+            100,
+            assets: 7,
+            from: $this->workday(2) . ' 09:00:00',
+            to: $this->workday(2) . ' 17:00:00',
+            indefinite_lease: 1
+        );
+
+        $result = $this->importer()->run(3, '');
+
+        self::assertCount(1, $result['problems']);
+        self::assertStringContainsString('owner assignment', $result['problems'][0]);
+        self::assertSame(0, (int) $this->rows('SELECT COUNT(*) AS n FROM spaces_bookings')[0]['n']);
+    }
+
+    /** Fix round 1 minor: several owner assignments on the same room total into one problem line, not one per row. */
+    public function testOwnerAssignmentProblemsAreTotaledPerRoom(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->asset(7, 3, 'Board Room');
+        $this->checkoutRow(100, assets: 7, from: $this->workday(2) . ' 09:00:00', to: null);
+        $this->checkoutRow(101, assets: 7, from: $this->workday(3) . ' 09:00:00', to: null);
+
+        $result = $this->importer()->run(3, '');
+
+        self::assertCount(1, $result['problems']);
+        self::assertStringContainsString('Board Room', $result['problems'][0]);
+        self::assertStringContainsString('2 owner assignments', $result['problems'][0]);
+    }
+
     public function testDefaultRoomTypePicksConferenceRoomsOverRooms(): void
     {
         $this->assetType(1, 'Rooms');
@@ -435,6 +643,48 @@ final class ImporterTest extends TestCase
         $this->assetType(1, 'Vehicles');
 
         self::assertNull($this->importer()->default_room_type());
+    }
+
+    /** Fix round 1, finding I2: choosing "None" must be remembered, not re-guessed from a type named like a room next time. */
+    public function testChoosingNoneIsRememberedAcrossRuns(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+
+        $this->importer()->run(null, '');
+
+        self::assertNull($this->importer()->default_room_type(), 'an explicit None must stick, even though a matching type exists');
+    }
+
+    /** Fix round 1, finding I2: a saved room type that no longer names a live asset type also gives null, not a fallback guess. */
+    public function testASavedRoomTypeNoLongerPresentGivesNull(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->importer()->run(3, '');
+
+        $this->db->delete('DELETE FROM asset_types WHERE asset_types_id = 3', []);
+
+        self::assertNull($this->importer()->default_room_type());
+    }
+
+    /** Fix round 1, finding I2: with nothing ever saved, the calendar picker falls back to Checkout's own default. */
+    public function testDefaultRoomCalendarFallsBackToCheckoutBeforeAnyRun(): void
+    {
+        self::assertSame('c_3lgbs09h8hif6bhcn4jr7pjae4@group.calendar.google.com', $this->importer()->default_room_calendar());
+    }
+
+    /** Fix round 1, finding I2: an explicit blank calendar must stay blank, with no fallback to Checkout's, once a run has saved it. */
+    public function testASavedBlankRoomCalendarStaysBlankAfterARun(): void
+    {
+        $this->importer()->run(null, '');
+
+        self::assertSame('', $this->importer()->default_room_calendar());
+    }
+
+    public function testASavedRoomCalendarIsRememberedAfterARun(): void
+    {
+        $this->importer()->run(null, 'rooms@example.test');
+
+        self::assertSame('rooms@example.test', $this->importer()->default_room_calendar());
     }
 
     public function testSubmitImportRefusesANonAdminWithNothingWritten(): void
@@ -458,6 +708,281 @@ final class ImporterTest extends TestCase
         self::assertTrue($out['result']);
         self::assertSame(1, (int) $this->rows('SELECT COUNT(*) AS n FROM spaces')[0]['n']);
         self::assertStringContainsString('1 desk', $out['report']);
+    }
+
+    /** Fix round 1 minor: a posted room_type_id that is not in room_types() (stale page, a tampered request) is treated as None. */
+    public function testSubmitImportTreatsAnUnknownRoomTypeAsNone(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->drDesk(1, '0101', 'A');
+
+        $out = $this->callSubmitImport(['room_type_id' => '999', 'room_calendar' => '']);
+
+        self::assertTrue($out['result']);
+        self::assertSame(0, (int) $this->rows("SELECT COUNT(*) AS n FROM spaces WHERE kind = 'room'")[0]['n']);
+    }
+
+    /* =====================================================================
+     * FIX ROUND 1, FINDING C1: THE MAP IS ATOMIC WITH THE ROW IT MAPS
+     * ================================================================== */
+
+    /** C1: a genuine insert failure leaves the row unmapped and reported, and imports none of its bookings. */
+    public function testAFailedInsertLeavesTheRowUnmappedAndReportedAndSkipsItsBookings(): void
+    {
+        $this->failInsertsInto('spaces', 'room_number', 'FAILME');
+        $this->drDesk(1, 'FAILME', 'A');
+        $this->drBooking(10, desk: 1, user: 28, date: $this->workday(3));
+
+        $result = $this->importer()->run(null, '');
+
+        self::assertSame(0, $result['added']['desk']);
+        self::assertSame(0, $result['added']['desk_booking'], 'the desk never got mapped, so its booking is skipped too');
+        self::assertSame(0, (int) $this->rows('SELECT COUNT(*) AS n FROM spaces')[0]['n']);
+        self::assertSame(0, (int) $this->rows('SELECT COUNT(*) AS n FROM spaces_bookings')[0]['n']);
+        self::assertSame(0, (int) $this->rows("SELECT COUNT(*) AS n FROM spaces_import_map WHERE source = 'desk'")[0]['n'], 'a failed insert must leave no orphan map row');
+        self::assertNotEmpty($result['problems']);
+    }
+
+    /** C1: a map row already claimed (new_id 0, simulating a leftover claim) makes the step skip, with no duplicate. */
+    public function testAMapRowAlreadyClaimedAtNewIdZeroIsSkippedWithNoDuplicate(): void
+    {
+        $this->drDesk(1, '0101', 'A');
+        $this->insertRow('spaces_import_map', [
+            'source'      => 'desk',
+            'old_id'      => 1,
+            'new_id'      => 0,
+            'imported_at' => '2026-01-01 00:00:00',
+            'adopted'     => 0,
+        ]);
+
+        $result = $this->importer()->run(null, '');
+
+        self::assertSame(0, $result['added']['desk']);
+        self::assertSame(0, (int) $this->rows('SELECT COUNT(*) AS n FROM spaces')[0]['n']);
+        self::assertSame(1, (int) $this->rows("SELECT COUNT(*) AS n FROM spaces_import_map WHERE source = 'desk' AND old_id = 1")[0]['n'], 'no duplicate claim row');
+    }
+
+    /** C1: a failed run halfway, followed by a second run, gives exactly one copy of each row. */
+    public function testAFailedRunHalfwayThenASecondRunGivesExactlyOneCopyOfEachRow(): void
+    {
+        $this->failInsertsInto('spaces', 'room_number', 'FAILME');
+        $this->drDesk(1, 'FAILME', 'A');
+        $this->drDesk(2, '0102', 'B');
+
+        $first = $this->importer()->run(null, '');
+        self::assertSame(1, $first['added']['desk'], 'the FAILME desk fails on this run; the other succeeds');
+
+        $this->stopFailingInsertsInto('spaces', 'room_number');
+
+        $second = $this->importer()->run(null, '');
+        self::assertSame(1, $second['added']['desk'], 'the one that failed is retried, not stuck');
+
+        self::assertSame(2, (int) $this->rows("SELECT COUNT(*) AS n FROM spaces WHERE kind = 'desk'")[0]['n'], 'exactly one copy of each desk, no duplicates');
+    }
+
+    /* =====================================================================
+     * FIX ROUND 1, FINDING I4: THE MISSING TESTS
+     * ================================================================== */
+
+    public function testASlotKeyCollisionImportsAsCanceledWithAProblemLine(): void
+    {
+        $this->drDesk(1, '0101', 'A');
+        $this->importer()->run(null, '');
+        $new_desk_id = $this->importer()->mapped('desk', 1);
+        self::assertNotNull($new_desk_id);
+
+        $date = $this->workday(5);
+        [$starts_at, $ends_at] = DeskBookings::day_bounds($date);
+        $this->db->insert(
+            'INSERT INTO spaces_bookings (spaces_id, submitter_user_id, starts_at, ends_at, status, slot_key)
+             VALUES (:id, 28, :s, :e, \'booked\', :slot)',
+            ['id' => $new_desk_id, 's' => $starts_at, 'e' => $ends_at, 'slot' => DeskBookings::slot_key($new_desk_id, $date)]
+        );
+
+        $this->drBooking(10, desk: 1, user: 28, date: $date);
+
+        $result = $this->importer()->run(null, '');
+
+        $rows = $this->rows(
+            'SELECT status, slot_key FROM spaces_bookings WHERE spaces_id = :id AND status = \'canceled\'',
+            ['id' => $new_desk_id]
+        );
+        self::assertCount(1, $rows);
+        self::assertNull($rows[0]['slot_key']);
+        self::assertNotEmpty($result['problems']);
+        self::assertStringContainsString('already held in Spaces', $result['problems'][0]);
+    }
+
+    public function testStatusPrefersCanceledOverDeniedWhenBothApply(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->asset(7, 3, 'Board Room');
+        $this->checkoutRow(
+            100,
+            assets: 7,
+            from: $this->workday(2) . ' 09:00:00',
+            to: $this->workday(2) . ' 10:00:00',
+            deny: 'No',
+            deleted: 1
+        );
+
+        $this->importer()->run(3, '');
+
+        self::assertSame('canceled', $this->rows('SELECT status FROM spaces_bookings')[0]['status']);
+    }
+
+    public function testApprovedByIsCopiedAndZeroBecomesNull(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->asset(7, 3, 'Board Room');
+        $this->checkoutRow(100, assets: 7, from: $this->workday(2) . ' 09:00:00', to: $this->workday(2) . ' 10:00:00', requires_auth: 1, authorized: 55);
+        $this->checkoutRow(101, assets: 7, from: $this->workday(3) . ' 09:00:00', to: $this->workday(3) . ' 10:00:00', requires_auth: 0, authorized: 0);
+
+        $this->importer()->run(3, '');
+
+        $rows = $this->rows('SELECT approved_by FROM spaces_bookings ORDER BY spaces_bookings_id');
+        self::assertSame(55, (int) $rows[0]['approved_by']);
+        self::assertNull($rows[1]['approved_by']);
+    }
+
+    public function testUserIdAndExternalIdZeroBecomeNullOnDeskBookings(): void
+    {
+        $this->drDesk(1, '0101', 'A');
+        $this->drBooking(10, desk: 1, user: 0, date: $this->workday(2), extra: ['users_external_id' => 0, 'submitter_user_id' => 28]);
+
+        $this->importer()->run(null, '');
+
+        $row = $this->rows('SELECT user_id, users_external_id FROM spaces_bookings')[0];
+        self::assertNull($row['user_id']);
+        self::assertNull($row['users_external_id']);
+    }
+
+    public function testUserIdAndExternalIdZeroBecomeNullOnRoomBookings(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->asset(7, 3, 'Board Room');
+        $day = $this->workday(2);
+        $this->insertRow('asset_checkout', [
+            'asset_checkout_id'  => 100,
+            'assets_id'          => 7,
+            'submitter_user_id'  => 0,
+            'user_id'            => 0,
+            'users_external_id'  => 0,
+            'from_date'          => "$day 09:00:00",
+            'to_date'            => "$day 10:00:00",
+            'indefinite_lease'   => 0,
+            'checkout_reason'    => 'Meeting',
+            'requires_auth'      => 0,
+            'authorized_user_id' => 0,
+            'deny_reason'        => null,
+            'mdsg_accounts_id'   => 0,
+            'google_calendar_id' => null,
+            'date_added'         => "$day 09:00:00",
+            'date_updated'       => "$day 09:00:00",
+            'deleted'            => 0,
+        ]);
+
+        $this->importer()->run(3, '');
+
+        $row = $this->rows('SELECT user_id, users_external_id FROM spaces_bookings')[0];
+        self::assertNull($row['user_id']);
+        self::assertNull($row['users_external_id']);
+    }
+
+    public function testADeletedDeskIsStillImported(): void
+    {
+        $this->drDesk(1, '0101', 'A', ['deleted' => 1]);
+
+        $this->importer()->run(null, '');
+
+        self::assertSame(1, (int) $this->rows("SELECT COUNT(*) AS n FROM spaces WHERE kind = 'desk' AND deleted = 1")[0]['n']);
+    }
+
+    public function testADeletedRoomIsStillImported(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->asset(7, 3, 'Board Room', ['deleted' => 1]);
+
+        $this->importer()->run(3, '');
+
+        self::assertSame(1, (int) $this->rows("SELECT COUNT(*) AS n FROM spaces WHERE kind = 'room' AND deleted = 1")[0]['n']);
+    }
+
+    public function testAHolidayAdoptedOntoAnExistingRowIsMarkedAdopted(): void
+    {
+        $date = $this->workday(10);
+        $this->db->insert('INSERT INTO spaces_holidays (date, deleted) VALUES (:d, 0)', ['d' => $date]);
+        $this->drHoliday(1, $date);
+
+        $this->importer()->run(null, '');
+
+        self::assertSame(1, (int) $this->rows("SELECT adopted FROM spaces_import_map WHERE source = 'holiday' AND old_id = 1")[0]['adopted']);
+    }
+
+    public function testAnOffsiteRowAdoptedOntoAnExistingRowIsMarkedAdopted(): void
+    {
+        $date = $this->workday(11);
+        $this->db->insert(
+            "INSERT INTO spaces_offsite (user_id, submitter_user_id, date, location, deleted) VALUES (28, 28, :d, 'Home', 0)",
+            ['d' => $date]
+        );
+        $this->drOffsite(1, 28, $date, 'Home');
+
+        $this->importer()->run(null, '');
+
+        self::assertSame(1, (int) $this->rows("SELECT adopted FROM spaces_import_map WHERE source = 'offsite' AND old_id = 1")[0]['adopted']);
+    }
+
+    public function testAFreshlyCreatedDeskIsNotAdopted(): void
+    {
+        $this->drDesk(1, '0101', 'A');
+
+        $this->importer()->run(null, '');
+
+        self::assertSame(0, (int) $this->rows("SELECT adopted FROM spaces_import_map WHERE source = 'desk' AND old_id = 1")[0]['adopted']);
+    }
+
+    public function testTheDeskCalendarFallsBackToConfigWhenNoSettingIsSaved(): void
+    {
+        $this->core->config['api']['reservations_calendar_id'] = 'fallback@example.test';
+
+        $this->importer()->run(null, '');
+
+        self::assertSame('fallback@example.test', Settings::get($this->core, \estuaries_modules\Spaces\Spaces::DESK_CALENDAR));
+    }
+
+    public function testRoomTypeAndCalendarSettingsAreSaved(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+
+        $this->importer()->run(3, 'rooms@example.test');
+
+        self::assertSame('3', Settings::get($this->core, Importer::ROOM_TYPE_SETTING));
+        self::assertSame('rooms@example.test', Settings::get($this->core, Importer::ROOM_CALENDAR_SETTING));
+    }
+
+    public function testADeskBookingBelongingToNobodyIsSkipped(): void
+    {
+        $this->drDesk(1, '0101', 'A');
+        $this->drBooking(10, desk: 1, user: 0, date: $this->workday(2), extra: ['submitter_user_id' => 0, 'users_external_id' => 0]);
+
+        $result = $this->importer()->run(null, '');
+
+        self::assertSame(0, $result['added']['desk_booking']);
+        self::assertSame(0, (int) $this->rows('SELECT COUNT(*) AS n FROM spaces_bookings')[0]['n']);
+    }
+
+    /** Fix round 1 minor: the room-type picker's count names what it counts ("assets"), not "rooms" on every type regardless of what it turns out to hold. */
+    public function testRoutImportPickerLabelsCountAssetsNotRooms(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->asset(7, 3, 'Board Room');
+        $this->drDesk(1, '0101', 'A');
+
+        $out = $this->spaces->rout_import();
+
+        self::assertStringContainsString('1 asset', $out);
+        self::assertStringNotContainsString('1 room)', $out);
     }
 
     /* =====================================================================

@@ -97,8 +97,48 @@ if (!function_exists('spaces_1_0_0_1_create_page')) {
     }
 }
 
+if (!function_exists('spaces_1_0_0_2_add_import_map_adopted_column')) {
+    /**
+     * Fix round 1 (Task 14), finding I3: gives spaces_import_map its
+     * `adopted` column — 1 when the importer mapped a holiday or off-site
+     * row onto one that already existed in Spaces, 0 when the importer
+     * created the row itself. Switchover's rollback (Task 15) needs this
+     * to know which new_ids are safe to delete and which were never the
+     * importer's to remove.
+     *
+     * column_exists() asked first, so this is safe to run twice: a fresh
+     * install already has the column from assets/install/
+     * spaces_import_map.sql (install_tables() skips a table that already
+     * exists, so an UPGRADED database — one that ran 1.0.0.1 before this
+     * key existed — is exactly the case this migration is for), and the
+     * ALTER itself runs through install_script() on the module's own
+     * trusted connection, never the private DB::query().
+     *
+     * $module is untyped (unlike spaces_1_0_0_1_create_page()'s own
+     * \estuaries\Modules hint) on purpose, matching Gather's and Meetings'
+     * own migration functions: this one only ever touches $module->db, so
+     * a test can hand it a plain object carrying a FakeDB rather than a
+     * real Modules instance (root CLAUDE.md, NoRealCoreInTestsTest).
+     */
+    function spaces_1_0_0_2_add_import_map_adopted_column($module): string
+    {
+        if ($module->db->column_exists('spaces_import_map', 'adopted')) {
+            return 'spaces_import_map.adopted already exists';
+        }
+
+        $module->db->install_script(
+            'ALTER TABLE spaces_import_map ADD COLUMN adopted tinyint(1) NOT NULL DEFAULT 0 AFTER imported_at'
+        );
+
+        return 'spaces_import_map.adopted added';
+    }
+}
+
 $updates = [
     '1.0.0.1' => [
         '__run_update_function__' => 'spaces_1_0_0_1_create_page',
+    ],
+    '1.0.0.2' => [
+        '__run_update_function__' => 'spaces_1_0_0_2_add_import_map_adopted_column',
     ],
 ];

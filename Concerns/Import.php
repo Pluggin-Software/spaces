@@ -83,11 +83,23 @@ trait Import
             return false;
         }
 
-        $posted_type   = trim((string) ($post['room_type_id'] ?? ''));
-        $room_type_id  = $posted_type !== '' && ctype_digit($posted_type) ? (int) $posted_type : null;
+        $importer = new Importer($this->core);
+
+        //a posted id that no longer names a live room type (stale page, a
+        //tampered request) is treated as None rather than handed to run()
+        //unchecked (Fix round 1 minor).
+        $posted_type  = trim((string) ($post['room_type_id'] ?? ''));
+        $room_type_id = null;
+        if ($posted_type !== '' && ctype_digit($posted_type)) {
+            $candidate = (int) $posted_type;
+            if (in_array($candidate, array_column($importer->room_types(), 'asset_types_id'), true)) {
+                $room_type_id = $candidate;
+            }
+        }
+
         $room_calendar = mb_substr(trim((string) ($post['room_calendar'] ?? '')), 0, 255);
 
-        $result = (new Importer($this->core))->run($room_type_id, $room_calendar);
+        $result = $importer->run($room_type_id, $room_calendar);
 
         $report = '<p>' . htmlspecialchars(Importer::summary($result), ENT_QUOTES) . '</p>';
 

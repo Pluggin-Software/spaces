@@ -127,6 +127,7 @@ final class SpacesSchema
                 old_id INTEGER NOT NULL,
                 new_id INTEGER NOT NULL,
                 imported_at TEXT NOT NULL,
+                adopted INTEGER NOT NULL DEFAULT 0,
                 UNIQUE (source, old_id)
             )',
         ];

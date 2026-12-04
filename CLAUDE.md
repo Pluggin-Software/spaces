@@ -76,16 +76,63 @@ answers `null` and `move_booking()` `false`, having changed nothing.
 
 ## The importer, the map, and Switch with rollback
 
-`Importer::sources_present(Core $core): bool` is all that exists today — a
-fresh site with no Desk Reservations install and no Checkout rooms gets
-different page roles (everyone signed in) than one with something to
-migrate (that site's own admins only, until Switchover moves everyone
-over). **Task 14 builds the real import**: copying Desk Reservations' desks,
-holidays and off-site days, and Checkout's rooms, into Spaces' own tables,
-recording every row it touches in `spaces_import_map`. **Task 15 builds
-`Switchover`** (`live()`, `switch()`, `rollback()`): switching bookings,
-quick links and nav over, and rolling back cleanly from the map if
-something is wrong.
+`Importer::sources_present(Core $core): bool` decides which page roles a
+fresh site gets — a site with nothing to migrate opens Spaces' page to
+everyone signed in; a site with a Desk Reservations install or Checkout
+rooms opens it to that site's own admins only, until Switchover moves
+everyone over.
+
+**Task 14 built the real import** (`Concerns\Import`'s `rout_import()` /
+`submit_import()`, admin-only, shown only while `sources_present()` is true
+and `!spaces_live()`): a screen picking which asset type holds the
+conference rooms (or **None**, remembered as such rather than re-guessed
+every time — the picker's "Google Calendar for these rooms" field works the
+same way, a saved blank staying blank) and the shared calendar, then
+**Bring them in** (`Importer::run()`), copying Desk Reservations' desks,
+holidays, off-site days and bookings, and Checkout's rooms and their
+bookings, into Spaces' own tables. Every row it touches is recorded in
+`spaces_import_map` (`UNIQUE (source, old_id)`), claimed and written **in
+one transaction** (`Importer::claimedInsert()`) so a crash or a genuine
+insert failure between the two can never leave an orphan map row pointing
+at a dangling `new_id` — a failed row is reported and left for the next run
+to retry, never silently mapped to nothing. `adopted` (the map's own
+column, since Fix round 1) is `1` when a holiday or off-site row landed on
+one that already existed in Spaces rather than being created, `0` for
+everything the importer actually creates — what Switchover's rollback must
+leave alone versus delete. The importer grants **only** `[Spaces] Admin`
+(to `[Desk Reservations] Admin` holders) and `[Spaces] Approver` (to
+`[Car & Room] Checkout Approver` holders), each grant recorded in the same
+map (`source 'role_grant'`, `old_id` the new `user_roles_lu` row's own id,
+`new_id` the role id). `Importer::user_grantees(): list<int>` computes —
+without granting anything — everyone who would get `[Spaces] User`: holders
+of `[Desk Reservations] User`/`Admin`, `[Car and Room] User`/`Checkout
+Approver`, and everyone who could open **any** live Desk Reservations page
+(`core_pages.module_id = 'DeskReservations' AND deleted = 0`, unioned across
+every such page — a page with blank roles, or roles holding `3`, means
+every active account).
+
+**`Spaces::$spaces_live_override`** is the seam Task 14 left for this:
+`spaces_live()`'s real body is `$this->spaces_live_override ?? true`, so a
+test can force the "before the Switch" branch without `Switchover` existing
+yet; it changes nothing about the real (always-true-until-Task-15) answer.
+
+**Task 15 must build `Switchover`** (`live()`, `switch()`, `rollback()`) and
+wire it to everything Task 14 left waiting:
+- `spaces_live()`'s body becomes `Switchover::live($this->core)` (dropping
+  the `?? true`, or keeping the override for tests — Task 15's call).
+- `rout_import()` and `submit_import()` must refuse once live — today
+  neither checks `spaces_live()` at all, since the importer has no business
+  running again after the Switch.
+- The Switch button belongs on `rout_import()`'s own screen (a second form,
+  since `SafeHtml::message()`'s allowlist drops a `<button>`/`<form>`, so it
+  can never go in `submit_import()`'s own success-message report).
+- `[Spaces] User` grants happen **at Switch**, from `Importer::
+  user_grantees()` — Switch grants and records each one itself (same shape
+  as `Importer::grantOne()`: `source 'role_grant'`, `adopted 0`), never
+  built into the importer's own `run()`.
+- Rollback deletes every `spaces_import_map` row's `new_id` where
+  `adopted = 0`, and every `role_grant` row's `user_roles_lu` grant — an
+  `adopted = 1` row (something that already existed) is never touched.
 
 **Switch must refuse to run until Desk Reservations' own `facts`/`badges`
 declarations are gone** (`DeskReservations/config.php`, removed in Task 19,

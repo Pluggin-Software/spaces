@@ -12,6 +12,13 @@ create table spaces_import_map
     old_id                int         not null,
     new_id                int         not null,
     imported_at           datetime    not null,
+    -- 1 when the importer (or Switchover) mapped this row onto one that
+    -- already existed in Spaces (a holiday or off-site day typed in
+    -- directly, a room/desk made before the importer ran); 0 when the
+    -- importer created the row itself. Switchover's rollback (Task 15)
+    -- deletes only the new_ids with adopted = 0 — an adopted row was
+    -- never the importer's to remove.
+    adopted               tinyint(1)  not null default 0,
     constraint spaces_import_map_source_old_id_uindex
         unique (source, old_id)
 )

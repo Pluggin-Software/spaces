@@ -20,7 +20,7 @@
                 <select name="room_type_id" id="es_sp_room_type_id" class="form form-select">
                     <option value=""{% if default_type is null %} selected="selected"{% endif %}>None &mdash; this site books no rooms here</option>
                     {% for type in room_types %}
-                        <option value="{{ type.asset_types_id }}"{% if default_type == type.asset_types_id %} selected="selected"{% endif %}>{{ type.title }} ({{ type.rooms }} room{{ type.rooms == 1 ? '' : 's' }})</option>
+                        <option value="{{ type.asset_types_id }}"{% if default_type == type.asset_types_id %} selected="selected"{% endif %}>{{ type.title }} ({{ type.rooms }} asset{{ type.rooms == 1 ? '' : 's' }})</option>
                     {% endfor %}
                 </select>
             </div>
