@@ -134,6 +134,11 @@ trait SpacesHarness
         foreach (self::ROUTES as $route) {
             $links[$route] = '/apps/spaces/m~/' . $route;
         }
+        // loader()'s own rule for a multi-word rout_ method (Modules::loader():
+        // str_replace('_', '/', $method)) — reports_csv/reports_pdf are reached
+        // as /reports/csv and /reports/pdf, not /reports_csv (Task 12).
+        $links['reports_csv'] = '/apps/spaces/m~/reports/csv';
+        $links['reports_pdf'] = '/apps/spaces/m~/reports/pdf';
         $this->spaces->links = $links;
         $this->spaces->internal_links = $links;
         // A dynamic property (Modules never declares it): the constructor's
@@ -387,6 +392,30 @@ trait SpacesHarness
 
         while (true) {
             $date = $date->modify('+1 day');
+            if ((int) $date->format('N') <= 5) {
+                $found++;
+                if ($found === $n) {
+                    return $date->format('Y-m-d');
+                }
+            }
+        }
+    }
+
+    /**
+     * The $n-th Monday through Friday BEFORE today, Y-m-d, computed from
+     * time() (root CLAUDE.md, "No test names a date") — workday()'s mirror
+     * image, for a report range: Reports::filters() clamps `through` to
+     * today, so a range built from workday()'s future dates reads through
+     * the whole thing as empty (Task 12).
+     */
+    protected function pastWorkday(int $n): string
+    {
+        $date  = new \DateTimeImmutable('@' . time());
+        $date  = $date->setTime(0, 0);
+        $found = 0;
+
+        while (true) {
+            $date = $date->modify('-1 day');
             if ((int) $date->format('N') <= 5) {
                 $found++;
                 if ($found === $n) {

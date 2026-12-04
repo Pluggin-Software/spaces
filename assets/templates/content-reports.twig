@@ -1,0 +1,156 @@
+{#
+  Reports (1.0.0, moved from Desk Reservations 1.15.0/1.16.0 and gaining
+  rooms): the office, or one person, over a range of office days, plus how
+  much each room is used over the same range. Built by
+  Concerns\ReportScreens::reports_content() from Reports.
+
+  The filters are a method="get" form, so a view is an address that can be
+  bookmarked or sent, and it carries no CSRF token. Each chart is an
+  .es_sp_chart placeholder whose data-chart holds its numbers; reports.js
+  draws it with ECharts (core's es_load), and the same numbers sit in a
+  "Show as a table" beneath it. Each list is a ListView shell: the search
+  box OUTSIDE the target div, which its live search, sort and pager replace.
+
+  Autoescaped (config.php): most dynamic text carries |e, matching Spaces'
+  own templates (approvals-table.twig, mine-table.twig); a PHP-built path or
+  query string (index_href, p.href, csv_href, pdf_href, f.from, f.to, a
+  chart's own title) prints bare instead — html_attr would percent-encode
+  its own `/`, `?` and `=`, which plain html escaping has no reason to do.
+  staff, search_box, rooms_search_box and the *_html fragments are markup
+  PHP built and print |raw.
+#}
+<div class="es_sp_page es_sp_admin_page es_sp_reports">
+    <a class="es_sp_backlink" href="{{ index_href }}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Spaces</a>
+
+    <div class="es_sp_rep_head">
+        <h2 class="es_sp_title">Spaces Reports</h2>
+        <p class="es_sp_rep_who">{{ who|e }}</p>
+    </div>
+
+    <form method="get" class="es_sp_rep_filters" aria-label="Which report">
+        <label class="es_sp_rep_field">From
+            <input type="date" name="from" value="{{ f.from }}">
+        </label>
+        <label class="es_sp_rep_field">To
+            <input type="date" name="to" value="{{ f.to }}">
+        </label>
+        {% if is_admin %}
+            <div class="es_sp_rep_field es_sp_rep_person">{{ staff|raw }}</div>
+        {% endif %}
+        <button type="submit" class="btn btn-primary es_sp_rep_show">Show</button>
+        <div class="es_sp_rep_presets" role="group" aria-label="Ranges">
+            {% for p in presets %}
+                <a class="es_sp_rep_chip{% if p.current %} es_sp_rep_chip_current{% endif %}" href="{{ p.href }}"{% if p.current %} aria-current="true"{% endif %}>{{ p.label|e }}</a>
+            {% endfor %}
+        </div>
+        <div class="es_sp_rep_downloads">
+            <a class="es_sp_rep_btn" href="{{ csv_href }}"><i class="fa-solid fa-file-csv" aria-hidden="true"></i> Download CSV</a>
+            <a class="es_sp_rep_btn es_sp_rep_btn_primary" href="{{ pdf_href }}"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i> Download PDF</a>
+        </div>
+    </form>
+
+    <p class="es_sp_rep_through">{{ f.from|date('M j, Y') }} to {{ f.to|date('M j, Y') }}, {{ through_text|e }}</p>
+
+    {% if note %}
+        <p class="es_sp_rep_notice" role="note">{{ note|e }} This is your own.</p>
+    {% endif %}
+
+    <div class="es_sp_rep_tiles">
+        {% if f.person == 0 %}
+            <div class="es_sp_rep_tile"><span class="es_sp_rep_k">Office days</span><span class="es_sp_rep_v">{{ report.office_days }}</span><span class="es_sp_rep_s">weekdays that are not holidays</span></div>
+            <div class="es_sp_rep_tile"><span class="es_sp_rep_k">Desks in use</span><span class="es_sp_rep_v">{{ report.avg }} of {{ report.desks }}</span><span class="es_sp_rep_s">{{ report.pct }}% on an average day</span></div>
+            <div class="es_sp_rep_tile"><span class="es_sp_rep_k">Busiest day</span>
+                {% if report.busiest %}
+                    <span class="es_sp_rep_v">{{ report.busiest.count }}</span><span class="es_sp_rep_s">desks on {{ busiest|e }}</span>
+                {% else %}
+                    <span class="es_sp_rep_v">—</span><span class="es_sp_rep_s">no desks booked</span>
+                {% endif %}
+            </div>
+            <div class="es_sp_rep_tile"><span class="es_sp_rep_k">People in</span><span class="es_sp_rep_v">{{ report.people_in }}</span><span class="es_sp_rep_s">staff who booked a desk</span></div>
+            <div class="es_sp_rep_tile"><span class="es_sp_rep_k">Off-site</span><span class="es_sp_rep_v">{{ report.offsite_days }}</span><span class="es_sp_rep_s">person-days</span></div>
+            <div class="es_sp_rep_tile"><span class="es_sp_rep_k">Room hours</span><span class="es_sp_rep_v">{{ rooms.total_hours }}</span><span class="es_sp_rep_s">across {{ rooms.rows|length }} room{{ rooms.rows|length == 1 ? '' : 's' }}</span></div>
+        {% else %}
+            <div class="es_sp_rep_tile"><span class="es_sp_rep_k">Days in</span><span class="es_sp_rep_v">{{ report.days_in }}</span><span class="es_sp_rep_s">{{ report.pct }}% of {{ report.office_days }} office days</span></div>
+            <div class="es_sp_rep_tile"><span class="es_sp_rep_k">Off-site</span><span class="es_sp_rep_v">{{ report.offsite_days }}</span><span class="es_sp_rep_s">days</span></div>
+            <div class="es_sp_rep_tile"><span class="es_sp_rep_k">Usual days</span>
+                {% if report.usual %}
+                    <span class="es_sp_rep_v es_sp_rep_v_chips">{% for d in report.usual %}<span class="es_sp_rep_wd">{{ d|e }}</span>{% endfor %}</span><span class="es_sp_rep_s">in on at least half of them</span>
+                {% else %}
+                    <span class="es_sp_rep_v es_sp_rep_v_text">No regular days</span><span class="es_sp_rep_s">no weekday with half the days in</span>
+                {% endif %}
+            </div>
+            <div class="es_sp_rep_tile"><span class="es_sp_rep_k">Most-used desk</span>
+                {% if report.desk %}
+                    <span class="es_sp_rep_v">{{ report.desk.desk|e }}</span><span class="es_sp_rep_s">{{ report.desk.days }} of {{ report.days_in }} days</span>
+                {% else %}
+                    <span class="es_sp_rep_v">—</span><span class="es_sp_rep_s">no desk booked</span>
+                {% endif %}
+            </div>
+        {% endif %}
+    </div>
+
+    <div class="es_sp_rep_grid">
+        {% for c in charts %}
+            <section class="es_sp_rep_card">
+                <h3>{{ c.title|e }}</h3>
+                <div class="es_sp_chart{% if c.tall is defined and c.tall %} es_sp_chart_tall{% endif %}" data-chart="{{ c.chart|json_encode }}" role="img" aria-label="{{ c.title }}"></div>
+                <details class="es_sp_rep_table">
+                    <summary>Show as a table</summary>
+                    <div class="es_sp_rep_tablewrap">
+                        <table>
+                            <thead><tr>{% for h in c.head %}<th{% if not loop.first %} class="es_sp_num"{% endif %}>{{ h|e }}</th>{% endfor %}</tr></thead>
+                            <tbody>
+                                {% for row in c.rows %}
+                                    <tr>{% for v in row %}<td{% if not loop.first %} class="es_sp_num"{% endif %}>{{ v }}</td>{% endfor %}</tr>
+                                {% else %}
+                                    <tr><td colspan="{{ c.head|length }}">Nothing in this range.</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
+            </section>
+        {% endfor %}
+    </div>
+
+    {% if f.person == 0 %}
+        <section class="es_sp_rep_card es_list">
+            <div class="es_sp_rep_list_head">
+                <h3>Rooms</h3>
+                {{ rooms_search_box|raw }}
+            </div>
+            <div id="{{ rooms_target }}" class="es_list_body">{{ rooms_table_html|raw }}</div>
+        </section>
+    {% else %}
+        <section class="es_sp_rep_card">
+            <h3>Your room bookings</h3>
+            {% if report.rooms %}
+                <div class="es_sp_rep_tablewrap">
+                    <table>
+                        <thead><tr><th>Date</th><th>Room</th><th>From</th><th>To</th></tr></thead>
+                        <tbody>
+                            {% for r in report.rooms %}
+                                <tr>
+                                    <td>{{ r.date|date('D M j, Y') }}</td>
+                                    <td>{{ r.room|e }}</td>
+                                    <td>{{ r.from|e }}</td>
+                                    <td>{{ r.to|e }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <p class="es_sp_rep_empty">No room bookings in this range.</p>
+            {% endif %}
+        </section>
+    {% endif %}
+
+    <section class="es_sp_rep_card es_list">
+        <div class="es_sp_rep_list_head">
+            <h3>{{ list_title|e }}</h3>
+            {{ search_box|raw }}
+        </div>
+        <div id="{{ list_target }}" class="es_list_body">{{ list_html|raw }}</div>
+    </section>
+</div>

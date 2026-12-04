@@ -1,0 +1,58 @@
+{#
+  The Reports PDF's body (1.0.0, moved from Desk Reservations 1.15.0 and
+  gaining a rooms table). Built by Concerns\ReportScreens::reports_pdf_html()
+  and handed to estuaries\Export::to_pdf(), which draws the <h1> title and
+  the meta block itself — this starts straight with the headline numbers,
+  the page's own tiles as label/value rows, then each chart as a PNG
+  (ReportChart::bars(), since dompdf runs no JavaScript and would turn the
+  page's SVG into alt text) with the same table the page shows under "Show
+  as a table", then the whole people table (the office) or day-by-day
+  table (a person) — no pager, no search box, every row — and finally the
+  rooms table (the office's usage, or "Your room bookings" for a person).
+
+  Autoescaped (config.php): names, labels and numbers print bare.
+#}
+<table class="es_sp_pdf_headline">
+    {% for h in headline %}
+        <tr><th>{{ h.label }}</th><td>{{ h.value }}</td></tr>
+    {% endfor %}
+</table>
+
+{% for c in charts %}
+    <h2>{{ c.title }}</h2>
+    <img src="data:image/png;base64,{{ c.png }}" alt="{{ c.title }}" width="624">
+    <table>
+        <thead><tr>{% for h in c.head %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+        <tbody>
+            {% for row in c.rows %}
+                <tr>{% for v in row %}<td>{{ v }}</td>{% endfor %}</tr>
+            {% else %}
+                <tr><td colspan="{{ c.head|length }}">Nothing in this range.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% endfor %}
+
+<h2>{{ table.title }}</h2>
+<table>
+    <thead><tr>{% for h in table.head %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+    <tbody>
+        {% for row in table.rows %}
+            <tr>{% for v in row %}<td>{{ v }}</td>{% endfor %}</tr>
+        {% else %}
+            <tr><td colspan="{{ table.head|length }}">Nothing in this range.</td></tr>
+        {% endfor %}
+    </tbody>
+</table>
+
+<h2>{{ rooms_table.title }}</h2>
+<table>
+    <thead><tr>{% for h in rooms_table.head %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+    <tbody>
+        {% for row in rooms_table.rows %}
+            <tr>{% for v in row %}<td>{{ v }}</td>{% endfor %}</tr>
+        {% else %}
+            <tr><td colspan="{{ rooms_table.head|length }}">Nothing in this range.</td></tr>
+        {% endfor %}
+    </tbody>
+</table>

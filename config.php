@@ -15,7 +15,7 @@ $config = [
     'css'                 => ['styles.css'],
     // plan-editor.js after javascript.js: it drives DeskWeek, which javascript.js defines;
     // rooms.js after both: it reuses javascript.js's BookingFor picker
-    'js'                  => ['javascript.js', 'plan-editor.js', 'rooms.js'],  // reports.js (Task 12)
+    'js'                  => ['javascript.js', 'plan-editor.js', 'rooms.js', 'reports.js'],
     // Declares this module's dashboard widget. use_class and the page it
     // belongs to are resolved at scan time rather than written here, because
     // both differ between environments (docs/architecture/dashboard-widgets.md).

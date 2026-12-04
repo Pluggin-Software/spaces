@@ -40,6 +40,7 @@ class Spaces extends Modules implements ModulesInterface
     use Concerns\Plan;
     use Concerns\Rooms;
     use Concerns\Mine;
+    use Concerns\ReportScreens;
 
     /*
      * generate_standard_holidays is the Holidays admin screen's generator
@@ -70,6 +71,13 @@ class Spaces extends Modules implements ModulesInterface
      * useclass/usemethod ajax caller does (html_element_post, core
      * Dashboard.php), so it has to be on this list too even though it is
      * not a rout_ page; it answers '' for anyone without a Spaces role.
+     * ajax_reports_people and ajax_reports_rooms (Concerns\ReportScreens)
+     * check access()->is_admin() (the office's own People/Rooms lists);
+     * ajax_reports_days checks access()->signed_in() — report_filters()
+     * keeps anyone but an admin to their own days. rout_reports,
+     * rout_reports_csv and rout_reports_pdf are reached by name, through
+     * the module handoff, never through PostRouter, so they stay off this
+     * list (as every other rout_ method does).
      * Every later task that adds a handler extends this list and gives it
      * its own sign-in/role check (root CLAUDE.md, "POST handling";
      * global-constraints.md, "The request surface").
@@ -94,6 +102,9 @@ class Spaces extends Modules implements ModulesInterface
         'approval_deny',
         'ajax_mine_table',
         'widget',
+        'ajax_reports_people',
+        'ajax_reports_days',
+        'ajax_reports_rooms',
     ];
 
     /*
