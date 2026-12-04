@@ -2,9 +2,10 @@
   Off-Site day panel (moved from Desk Reservations 1.14.0), drawn by
   Spaces::offsite_panel_html() (Concerns\OffSiteDays) and opened in the core
   modal by javascript.js. Everything printed bare is plain text, autoescaped;
-  picker is built and escaped by Forms::select_drop() and prints |raw. The
-  form posts through javascript.js (save_offsite / remove_offsite), which
-  repaints the week from the answer, so the week on screen is kept.
+  picker is built by Forms::type_ahead_select() — its option text is escaped
+  by the caller (offsite_person_picker()), not by that method — and prints
+  |raw. The form posts through javascript.js (save_offsite / remove_offsite),
+  which repaints the week from the answer, so the week on screen is kept.
 #}
 <div id="es_sp_offsite_panel" class="es_sp_offsite_panel" data-date="{{ date }}">
     <h2 class="es_sp_offsite_title">Off-site, {{ long }}</h2>

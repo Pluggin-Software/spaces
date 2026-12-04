@@ -123,9 +123,53 @@ final class OffSiteHandlersTest extends TestCase
     {
         $this->admin();
 
-        //Forms::select_drop() prints attributes single-quoted, unlike the
-        //twig-built ids elsewhere in this panel.
-        self::assertStringContainsString("id='es_sp_off_person'", $this->spaces->offsite_panel([], ['date' => $this->workday(5)]));
+        $html = $this->spaces->offsite_panel([], ['date' => $this->workday(5)]);
+
+        //Forms::select_drop() (which type_ahead_select() is built on) prints
+        //attributes single-quoted, unlike the twig-built ids elsewhere in
+        //this panel.
+        self::assertStringContainsString("id='es_sp_off_person'", $html);
+        //type_ahead_select(), not a plain select_drop(): select2's own init
+        //script, targeting this select by id, proves the type-ahead element
+        //was actually used.
+        self::assertStringContainsString(".select2({", $html);
+        self::assertStringContainsString("'#es_sp_off_person'", $html);
+    }
+
+    /**
+     * The picker lists only active, live accounts (Fix round 1): Desk
+     * Reservations' User::user_drop() would have shown the inactive and
+     * deleted colleagues too (get_users()'s active/deleted filter is
+     * skipped once show_all is a bool rather than null, which is exactly
+     * what user_drop() passes by default). Also pins that a name is
+     * escaped where the picker builds it, not left to the template.
+     */
+    public function testThePickerListsOnlyActiveLivePeopleAndEscapesTheirNames(): void
+    {
+        $this->admin();
+        $this->colleague(50, 'Active', 'A<b>&B');
+        $this->colleague(51, 'Inactive', 'Nope', active: 0);
+        $this->colleague(52, 'Deleted', 'Gone', deleted: 1);
+
+        $html = $this->spaces->offsite_panel([], ['date' => $this->workday(5)]);
+
+        self::assertStringContainsString('Active, A&lt;b&gt;&amp;B', $html);
+        self::assertStringNotContainsString('<b>&B', $html, 'the raw markup never reaches the page');
+        self::assertStringNotContainsString('Inactive', $html);
+        self::assertStringNotContainsString('Deleted', $html);
+    }
+
+    /** A person who can be looked up by id, with control over active/deleted (unlike the harness's own person()). */
+    private function colleague(int $id, string $last, string $first, int $active = 1, int $deleted = 0): void
+    {
+        $this->db->insert(
+            'INSERT INTO users (user_id, user_first, user_last, user_email) VALUES (:id, :first, :last, :email)',
+            ['id' => $id, 'first' => $first, 'last' => $last, 'email' => "u{$id}@example.com"]
+        );
+        $this->db->insert(
+            'INSERT INTO user_registry (user_id, active, deleted) VALUES (:id, :active, :deleted)',
+            ['id' => $id, 'active' => $active, 'deleted' => $deleted]
+        );
     }
 
     public function testAPastDayShowsTheListWithoutTheForm(): void

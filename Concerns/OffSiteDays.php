@@ -23,7 +23,7 @@ use estuaries_modules\Spaces\OffSite;
  * Part of the Spaces class, split out by topic; runs as Spaces, with its
  * db, session, module_path, links, answer_week, access(), desk_bookings(),
  * person_name(), booking_answer(), default_to_me() and Forms'
- * csrf()/select_drop() belonging to the host class, plus the private
+ * csrf()/type_ahead_select() belonging to the host class, plus the private
  * json() at the bottom of Spaces.php.
  */
 trait OffSiteDays
@@ -223,7 +223,9 @@ trait OffSiteDays
             'is_me'     => $for === $me,
             'for_name'  => $this->person_name($for),
             'for_id'    => $for,
-            //built and escaped by Forms::select_drop(), already escaped
+            //built by Forms::type_ahead_select(); its OPTION TEXT is left
+            //alone by that method, so offsite_person_picker() escapes it
+            //itself before this ever reaches the template
             'picker'    => $this->access()->is_admin() && $editable
                 ? $this->offsite_person_picker($for)
                 : '',
@@ -239,20 +241,34 @@ trait OffSiteDays
     }
 
     /**
-     * The admin's person picker: every active, live account, by name.
+     * The admin's person picker: every active, live account, by name, as a
+     * type-ahead box (least friction on a real staff list, root CLAUDE.md,
+     * "Conventions") rather than a plain `<select>`.
      *
-     * Desk Reservations built this with estuaries\User::user_drop(), which
-     * reaches User::get_users() and, through it, Search::searchable() —
-     * a probe of information_schema.columns for a _text search sibling on
-     * `users`. That table has no such sibling on MySQL either (user_bio and
-     * position_description do, `users` itself does not need one here), but
-     * the probe still runs a query the SQLite test harness has no
-     * information_schema to answer, which is exactly the kind of silent,
-     * logged failure root CLAUDE.md's "DB does not throw on bad SQL" warns
-     * about. Spaces already keeps its own plain SQL against `users` for
-     * everything else it reads there (DeskBookings::title(), person_name()
-     * in both DeskBookings and Concerns\Desks), so the picker does the same
-     * rather than pulling in User's full search machinery for one dropdown.
+     * Desk Reservations built this with estuaries\User::user_drop(). Two
+     * things rule that out here, neither of them Search::searchable() (no
+     * search term is ever passed, so that code path never runs):
+     *
+     *   - User's constructor chain (UserRegistry::__construct()) reads
+     *     `$core->domain` directly (`$this->domain = $core->domain;`) — a
+     *     typed property the test harness's constructorless stub Core
+     *     never initializes, so merely constructing a User there is a
+     *     fatal "must not be accessed before initialization" error, not
+     *     something a query shape could work around.
+     *   - user_drop()'s default call reaches User::get_users() with
+     *     `show_all: $include_inactive_users`, and that parameter's own
+     *     default is `false` — a bool, not null. get_users()'s active/
+     *     deleted filter is gated on `isset($show_all)`, which is TRUE for
+     *     `false` (isset() only excludes null), so the filter is skipped
+     *     entirely on exactly the call user_drop() makes by default. A
+     *     picker built this way would list inactive and deleted accounts
+     *     right alongside everyone else.
+     *
+     * Spaces already keeps its own plain SQL against `users` for everything
+     * else it reads there (DeskBookings::title(), person_name() in both
+     * DeskBookings and Concerns\Desks), so the picker does the same, with
+     * the active/deleted filter applied directly rather than left to a
+     * parameter that does not reliably apply it.
      */
     private function offsite_person_picker(int $selected): string
     {
@@ -268,6 +284,6 @@ trait OffSiteDays
             $options[(int) $r['user_id']] = htmlspecialchars(trim($r['user_last'] . ', ' . $r['user_first']), ENT_QUOTES);
         }
 
-        return $this->select_drop('Person', 'offsite_user_id', $options, $selected, select_id: 'es_sp_off_person', noselect_lable: 'Choose a person');
+        return $this->type_ahead_select('Person', 'offsite_user_id', $options, $selected, 'es_sp_off_person', noselect_label: 'Choose a person');
     }
 }
