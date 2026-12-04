@@ -4,9 +4,11 @@ declare(strict_types=1);
 namespace estuaries_modules\Spaces\Tests;
 
 use estuaries_modules\Spaces\Reports;
+use estuaries_modules\Spaces\Tests\Support\SpacesSchema;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\FakeDB;
+use Tests\Support\SqliteDB;
 
 /**
  * Spaces Reports (1.0.0, moved from Desk Reservations 1.15.0/1.16.0): the
@@ -305,6 +307,53 @@ final class ReportsTest extends TestCase
         $p = $r->person($f, 8);
         $row = array_values(array_filter($p['days'], static fn ($d) => $d['date'] === '2030-01-10'))[0];
         self::assertSame('0103-A', $row['desk'], "a person's own day still counts and labels a deleted desk");
+    }
+
+    /**
+     * A desk booking with all three identifying columns at 0/null — never
+     * written by real code (DeskBookings::claim() always sets a
+     * submitter), but bookings()/csv_rows() must not trust that, the same
+     * guard DeskBookings::upcoming() already carries: "(user_id > 0 OR
+     * users_external_id > 0 OR submitter_user_id > 0)" (restored from Desk
+     * Reservations' own Reports.php, where it read the same way over its
+     * single-table DeskReservations). Left uncounted, it would inflate the
+     * office's total/avg/pct/busiest/by_desk and people_in while never
+     * appearing in the People list (user_id <= 0 is dropped there too) or
+     * the CSV. A real booking on another desk, the same day, still counts.
+     *
+     * Over a real SQLite database, not FakeDB: FakeDB answers every select
+     * from its canned fixture regardless of the WHERE clause, so a fixture
+     * row cannot prove the SQL guard actually filters anything out — only
+     * a real engine evaluating "NULL > 0 OR 0 > 0 OR 0 > 0" as false can.
+     */
+    public function testANobodysDeskBookingCountsInNoDeskNumber(): void
+    {
+        $db = new SqliteDB();
+        SpacesSchema::create($db);
+
+        $db->exec("INSERT INTO spaces (kind, room_number, desk_number, deleted) VALUES ('desk', '0101', 'A', 0)");
+        $db->exec("INSERT INTO spaces (kind, room_number, desk_number, deleted) VALUES ('desk', '0101', 'B', 0)");
+
+        $db->exec("INSERT INTO spaces_bookings (spaces_id, user_id, submitter_user_id, users_external_id, starts_at, ends_at, status, slot_key)
+                    VALUES (1, 7, 7, NULL, '2030-01-07 00:00:00', '2030-01-08 00:00:00', 'booked', '1:2030-01-07')");
+        // Nobody's booking: every identifying column at 0/null.
+        $db->exec("INSERT INTO spaces_bookings (spaces_id, user_id, submitter_user_id, users_external_id, starts_at, ends_at, status, slot_key)
+                    VALUES (2, NULL, 0, NULL, '2030-01-07 00:00:00', '2030-01-08 00:00:00', 'booked', '2:2030-01-07')");
+
+        $r = new Reports($db);
+        $f = $r->filters(['from' => '2030-01-07', 'to' => '2030-01-07'], self::day('2030-01-07'), true, 7);
+
+        $o = $r->office($f, [self::class, 'person_name']);
+        self::assertSame([1, 1.0, 50], [$o['office_days'], $o['avg'], $o['pct']], "nobody's desk never inflates the day's total");
+        self::assertSame(['date' => '2030-01-07', 'count' => 1], $o['busiest']);
+        self::assertSame(1, $o['people_in'], 'the ghost owner never becomes a "person in"');
+        self::assertSame(['0101-A' => 1, '0101-B' => 0], array_column($o['by_desk'], 'days', 'desk'));
+
+        self::assertSame(
+            [['2030-01-07', 'Mon', 'Person 7', 'Desk', '0101-A', '', '', 'Person 7']],
+            $r->csv_rows($f, [self::class, 'person_name']),
+            "nobody's row never reaches the CSV"
+        );
     }
 
     public function testASubmitterStandsInForAnAbsentUserId(): void

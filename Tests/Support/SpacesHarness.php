@@ -382,11 +382,13 @@ trait SpacesHarness
 
     /**
      * The $n-th Monday through Friday after today, Y-m-d, computed from
-     * time() (root CLAUDE.md, "No test names a date").
+     * 'now' (root CLAUDE.md, "No test names a date") — never '@' . time(),
+     * which is always UTC and can already read as tomorrow late in the
+     * evening, Eastern (Tests/OffSiteHandlersTest.php's own pastWorkday()).
      */
     protected function workday(int $n): string
     {
-        $date  = new \DateTimeImmutable('@' . time());
+        $date  = new \DateTimeImmutable('now');
         $date  = $date->setTime(0, 0);
         $found = 0;
 
@@ -403,14 +405,16 @@ trait SpacesHarness
 
     /**
      * The $n-th Monday through Friday BEFORE today, Y-m-d, computed from
-     * time() (root CLAUDE.md, "No test names a date") — workday()'s mirror
+     * 'now' (root CLAUDE.md, "No test names a date") — workday()'s mirror
      * image, for a report range: Reports::filters() clamps `through` to
      * today, so a range built from workday()'s future dates reads through
-     * the whole thing as empty (Task 12).
+     * the whole thing as empty (Task 12). Never '@' . time(), which is
+     * always UTC and can already read as tomorrow late in the evening,
+     * Eastern.
      */
     protected function pastWorkday(int $n): string
     {
-        $date  = new \DateTimeImmutable('@' . time());
+        $date  = new \DateTimeImmutable('now');
         $date  = $date->setTime(0, 0);
         $found = 0;
 

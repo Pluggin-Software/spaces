@@ -160,7 +160,8 @@ final class Reports
             "SELECT b.spaces_id, b.user_id, b.users_external_id, b.submitter_user_id, b.starts_at
                FROM spaces_bookings b
               WHERE b.slot_key IS NOT NULL
-                AND b.starts_at >= :from AND b.starts_at < :through_next",
+                AND b.starts_at >= :from AND b.starts_at < :through_next
+                AND (b.user_id > 0 OR b.users_external_id > 0 OR b.submitter_user_id > 0)",
             ['from' => $f['from'], 'through_next' => $through_next]
         ) ?: [];
 
@@ -555,7 +556,8 @@ final class Reports
                 "SELECT b.spaces_id, b.user_id, b.users_external_id, b.submitter_user_id, b.starts_at
                    FROM spaces_bookings b
                   WHERE b.slot_key IS NOT NULL
-                    AND b.starts_at >= :from AND b.starts_at < :through_next",
+                    AND b.starts_at >= :from AND b.starts_at < :through_next
+                    AND (b.user_id > 0 OR b.users_external_id > 0 OR b.submitter_user_id > 0)",
                 ['from' => $f['from'], 'through_next' => self::day_after($f['through'])]
             ) ?: [] as $r) {
                 $d = substr((string) $r['starts_at'], 0, 10);

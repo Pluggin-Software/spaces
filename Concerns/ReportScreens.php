@@ -109,7 +109,7 @@ trait ReportScreens
     public function ajax_reports_people($get = [], $post = []): string
     {
         if (!$this->access()->is_admin()) {
-            return $this->access()->signed_in() ? '<p>Reports for the whole office are for Spaces admins.</p>' : $this->login_prompt();
+            return $this->access()->signed_in() ? '<p>' . Reports::STAFF_ONLY_NOTE . '</p>' : $this->login_prompt();
         }
 
         return $this->reports_table('people', (array) $post);
@@ -129,7 +129,7 @@ trait ReportScreens
     public function ajax_reports_rooms($get = [], $post = []): string
     {
         if (!$this->access()->is_admin()) {
-            return $this->access()->signed_in() ? '<p>Reports for the whole office are for Spaces admins.</p>' : $this->login_prompt();
+            return $this->access()->signed_in() ? '<p>' . Reports::STAFF_ONLY_NOTE . '</p>' : $this->login_prompt();
         }
 
         return $this->reports_table('rooms', (array) $post);
