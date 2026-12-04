@@ -21,15 +21,25 @@ use estuaries\DB;
  * ends_at > other's starts_at. Back to back (one ends at ten, the next
  * starts at ten) does not clash.
  *
- * The race. A desk day has a UNIQUE slot_key; a time window cannot, so a
- * booking is inserted first and then asks claim_wins(): it is ours unless a
- * live overlapping booking of the same room has a SMALLER id. Two requests
- * that both pass busy() both insert; AUTO_INCREMENT orders them, each reads
- * the other's committed row, and only the smaller id keeps the room — the
- * other cancels itself. A claim that later fails (Google refused) cancels
- * too, so at worst both lose and nobody is double-booked. This needs no
- * lock, no FOR UPDATE and no transaction, so it runs the same on MySQL and
- * on the SQLite harness.
+ * The race. A desk day has a UNIQUE slot_key; a time window cannot. So
+ * every write that can make two live bookings overlap — book(), move(),
+ * approve() — runs in a short transaction that first LOCKS THE ROOM'S ROW
+ * (`UPDATE spaces SET spaces_id = spaces_id WHERE spaces_id = :id`: InnoDB
+ * takes the row lock on a matched row whether or not anything changes;
+ * SQLite takes its write lock). A second request for the same room waits
+ * on that UPDATE until the first commits, and its busy() then sees the
+ * first's row (InnoDB's REPEATABLE READ snapshot starts at the first
+ * plain read, which comes after the lock). Portable SQL, no FOR UPDATE,
+ * and the SQLite harness runs the very same path.
+ *
+ * The transaction commits BEFORE any Google call: the committed row (its
+ * google_event_id a claim token) holds the room while Google runs, and a
+ * refusal then cancels it. claim_wins() stays as a second guard: of two
+ * live overlapping bookings the smaller id keeps the room.
+ *
+ * None of these may run inside a caller's own transaction (DB has no
+ * nesting): when begin_transaction() says one is already open, the write
+ * is refused with "try again" rather than committing the caller's work.
  *
  * Every calendar call goes through the Calendar seam with the room's own
  * google_calendar_id (NULL or '' = no calendar: bookings save with no
@@ -58,6 +68,7 @@ final class RoomBookings
     public const MSG_TOO_LONG = 'A room can be booked for up to 30 days at a time.';
     public const MSG_NO_ROOM  = 'That room could not be found. Reload the page and try again.';
     public const MSG_GOOGLE   = 'The room calendar did not respond, so nothing was booked. Try again in a minute.';
+    public const MSG_RETRY    = 'The room could not be booked just now, so nothing was booked. Try again in a minute.';
 
     /** "status IN ('booked','pending') AND deleted = 0 AND slot_key IS NULL", for a table aliased b. */
     private const LIVE_SQL = "b.status IN ('booked', 'pending') AND b.deleted = 0 AND b.slot_key IS NULL";
@@ -215,6 +226,13 @@ final class RoomBookings
      */
     public function book(array $room, array $who, int $submitter, string $from, string $to, string $reason, bool $skip_approval = false): array
     {
+        //window() is the form's check; this one holds for every caller,
+        //RoomApi's included.
+        $shape = self::shape_problem($from, $to);
+        if ($shape !== null) {
+            return ['ok' => false, 'message' => $shape];
+        }
+
         $spaces_id = (int) ($room['spaces_id'] ?? 0);
         //The row as saved, not as handed in: a stale screen can carry a room
         //that has since been removed or had its approval changed.
@@ -226,14 +244,22 @@ final class RoomBookings
 
         $taken = Inventory::label($room) . ' is booked for some of that time. Pick another room or other times.';
 
-        if ($this->busy([$spaces_id], $from, $to) !== []) {
-            return ['ok' => false, 'message' => $taken];
-        }
-
         $user     = (int) ($who['user_id'] ?? 0);
         $external = (int) ($who['users_external_id'] ?? 0);
         $status   = self::needs_approval((string) ($room['approval'] ?? 'never'), $from, $to) && !$skip_approval ? 'pending' : 'booked';
         $token    = self::CLAIM_PREFIX . bin2hex(random_bytes(8));
+
+        //Under the room's lock: the check and the insert are one step, so a
+        //second request for this room waits here and then sees this row.
+        if (!$this->lock_room($spaces_id)) {
+            return ['ok' => false, 'message' => self::MSG_RETRY];
+        }
+
+        if ($this->busy([$spaces_id], $from, $to) !== []) {
+            $this->db->roll_back();
+
+            return ['ok' => false, 'message' => $taken];
+        }
 
         $id = (int) $this->db->insert(
             "INSERT INTO spaces_bookings
@@ -253,14 +279,20 @@ final class RoomBookings
             true
         );
 
-        if ($id <= 0) {
-            return ['ok' => false, 'message' => $taken];
+        //The second guard: of two live overlapping bookings the smaller id
+        //keeps the room (a row written outside this lock — an import, a
+        //hand edit — still cannot make two).
+        if ($id <= 0 || !$this->claim_wins($id, $spaces_id, $from, $to)) {
+            $this->db->roll_back();
+
+            return ['ok' => false, 'message' => $id <= 0 ? self::MSG_RETRY : $taken];
         }
 
-        if (!$this->claim_wins($id, $spaces_id, $from, $to)) {
-            $this->set_canceled($id);
+        //Committed before Google is asked: the claim holds the room meanwhile.
+        if (!$this->db->commit()) {
+            $this->db->roll_back();
 
-            return ['ok' => false, 'message' => $taken];
+            return ['ok' => false, 'message' => self::MSG_RETRY];
         }
 
         $row   = $this->get($id) ?? [];
@@ -329,15 +361,47 @@ final class RoomBookings
     }
 
     /**
-     * Move a live booking to a new window. Re-checks the overlap against
-     * every OTHER live booking of the room, writes the new times, then
-     * checks again: a booking or a move that landed between the two reads
-     * puts this one back where it was (at worst both step back; nobody is
-     * double-booked). Last, the event moves; a calendar that refuses puts
-     * the row back too, so the room and its calendar agree.
+     * Free the room whatever the calendar says — the path Meetings takes
+     * (RoomApi::release_booking(); none of its callers reads the answer, so a
+     * refusal there would leave a room held for a meeting that no longer
+     * wants it). The event is asked to go first; one the calendar refuses is
+     * logged as orphaned (DeskBookings::release_claim()'s pattern) and the
+     * row is canceled anyway. The person-facing cancel() keeps the strict
+     * rule. Not live, or no such booking: false.
+     */
+    public function release(int $spaces_bookings_id): bool
+    {
+        $row = $this->live_row($spaces_bookings_id);
+
+        if ($row === null) {
+            return false;
+        }
+
+        $event = (string) ($row['google_event_id'] ?? '');
+
+        if (!$this->calendar->delete($this->calendar_of($row), $event)) {
+            $this->core->logger(serialize([
+                'Spaces'                  => 'release',
+                'orphaned_calendar_event' => $event,
+            ]));
+        }
+
+        return $this->set_canceled($spaces_bookings_id);
+    }
+
+    /**
+     * Move a live booking to a new window. Under the room's lock: no OTHER
+     * live booking of the room may overlap the new window, then the new
+     * times are written and committed — so a move never lands on a rival.
+     * Then the event moves; a calendar that refuses keeps the move (the
+     * room is what the database says) and the stale event is logged.
      */
     public function move(int $spaces_bookings_id, string $from, string $to): bool
     {
+        if (self::shape_problem($from, $to) !== null) {
+            return false;
+        }
+
         $row = $this->live_row($spaces_bookings_id);
 
         if ($row === null) {
@@ -346,14 +410,24 @@ final class RoomBookings
 
         $spaces_id = (int) $row['spaces_id'];
 
-        if ($this->busy([$spaces_id], $from, $to, $spaces_bookings_id) !== []) {
+        if (!$this->lock_room($spaces_id)) {
             return false;
         }
 
-        $this->set_times($spaces_bookings_id, $from, $to);
+        //Re-read under the lock: canceled or moved meanwhile is not ours to move.
+        $row = $this->live_row($spaces_bookings_id);
 
-        if ($this->busy([$spaces_id], $from, $to, $spaces_bookings_id) !== []) {
-            $this->set_times($spaces_bookings_id, (string) $row['starts_at'], (string) $row['ends_at']);
+        if ($row === null || $this->busy([$spaces_id], $from, $to, $spaces_bookings_id) !== []) {
+            $this->db->roll_back();
+
+            return false;
+        }
+
+        if (!$this->db->update(
+            'UPDATE spaces_bookings SET starts_at = :from_at, ends_at = :to_at WHERE spaces_bookings_id = :id',
+            ['from_at' => $from, 'to_at' => $to, 'id' => $spaces_bookings_id]
+        ) || !$this->db->commit()) {
+            $this->db->roll_back();
 
             return false;
         }
@@ -369,24 +443,36 @@ final class RoomBookings
             (string) ($row['reason'] ?? ''),
             false
         )) {
-            $this->set_times($spaces_bookings_id, (string) $row['starts_at'], (string) $row['ends_at']);
-
-            return false;
+            $this->core->logger(serialize([
+                'Spaces'           => 'move',
+                'stale_event_time' => (string) ($row['google_event_id'] ?? ''),
+            ]));
         }
 
         return true;
     }
 
     /**
-     * pending → booked, naming the approver. The event loses its "(pending
-     * approval)"; a calendar that does not take the new title is logged
-     * rather than undoing the approval — the room was already held on it.
+     * pending → booked, naming the approver. Under the room's lock, and
+     * refused while another live booking overlaps it (approving would make
+     * two; deny one of them). The event loses its "(pending approval)"; a
+     * calendar that does not take the new title is logged rather than
+     * undoing the approval — the room was already held on it.
      */
     public function approve(int $spaces_bookings_id, int $approver): bool
     {
         $row = $this->get($spaces_bookings_id);
 
-        if ($row === null || ($row['status'] ?? '') !== 'pending' || (int) ($row['deleted'] ?? 0) !== 0) {
+        if ($row === null || !$this->lock_room((int) $row['spaces_id'])) {
+            return false;
+        }
+
+        $row = $this->get($spaces_bookings_id);
+
+        if ($row === null || ($row['status'] ?? '') !== 'pending' || (int) ($row['deleted'] ?? 0) !== 0
+            || $this->busy([(int) $row['spaces_id']], (string) $row['starts_at'], (string) $row['ends_at'], $spaces_bookings_id) !== []) {
+            $this->db->roll_back();
+
             return false;
         }
 
@@ -394,7 +480,9 @@ final class RoomBookings
             "UPDATE spaces_bookings SET status = 'booked', approved_by = :approver
               WHERE spaces_bookings_id = :id AND status = 'pending'",
             ['approver' => $approver, 'id' => $spaces_bookings_id]
-        )) {
+        ) || !$this->db->commit()) {
+            $this->db->roll_back();
+
             return false;
         }
 
@@ -596,12 +684,47 @@ final class RoomBookings
         );
     }
 
-    private function set_times(int $spaces_bookings_id, string $from, string $to): void
+    /**
+     * Open a transaction and lock the room's row in it (see the class
+     * comment). False — nothing open, nothing locked — when the caller
+     * already has a transaction open, or the lock could not be had (a lock
+     * wait that timed out; on SQLite, another connection writing).
+     */
+    private function lock_room(int $spaces_id): bool
     {
-        $this->db->update(
-            'UPDATE spaces_bookings SET starts_at = :from_at, ends_at = :to_at WHERE spaces_bookings_id = :id',
-            ['from_at' => $from, 'to_at' => $to, 'id' => $spaces_bookings_id]
-        );
+        if (!$this->db->begin_transaction()) {
+            return false;
+        }
+
+        if (!$this->db->update('UPDATE spaces SET spaces_id = spaces_id WHERE spaces_id = :id', ['id' => $spaces_id])) {
+            $this->db->roll_back();
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * What window() refuses about a window's shape that every caller must
+     * respect: the end after the start, and no longer than MAX_DAYS. Null
+     * when it is fine. (The quarter-hour step is the form's rule; RoomApi's
+     * callers hand over whole minutes of their own.)
+     */
+    private static function shape_problem(string $from, string $to): ?string
+    {
+        $f = strtotime($from);
+        $t = strtotime($to);
+
+        if ($f === false || $t === false || $t <= $f) {
+            return self::MSG_ORDER;
+        }
+
+        if ((new \DateTimeImmutable($to)) > (new \DateTimeImmutable($from))->modify('+' . self::MAX_DAYS . ' days')) {
+            return self::MSG_TOO_LONG;
+        }
+
+        return null;
     }
 
     /** The room's own calendar, '' for none. */

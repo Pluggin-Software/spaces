@@ -152,4 +152,40 @@ final class RoomApiTest extends TestCase
         self::assertSame([['status' => 'canceled']], $this->rows('SELECT status FROM spaces_bookings'));
         self::assertSame([], $api->room_busy("$day 09:00:00", "$day 10:00:00")[$room['spaces_id']]);
     }
+
+    public function testReleaseBookingFreesTheRoomEvenWhenTheCalendarRefuses(): void
+    {
+        $day  = $this->workday(7);
+        $room = $this->room('Chesapeake Room', ['google_calendar_id' => 'rooms@example.test']);
+        $api  = $this->api();
+        $id   = (int) $api->book_room($room['spaces_id'], 28, "$day 09:00:00", "$day 10:00:00", '');
+        $this->calendar->delete_answer = false;
+
+        self::assertTrue($api->release_booking($id));
+        self::assertSame([['status' => 'canceled']], $this->rows('SELECT status FROM spaces_bookings'));
+        self::assertSame(['Spaces' => 'release', 'orphaned_calendar_event' => 'ev-1'], unserialize($this->rows('SELECT message FROM core_logger')[0]['message']));
+    }
+
+    public function testBookRoomRefusesABackwardsOrOverlongWindow(): void
+    {
+        $day  = $this->workday(7);
+        $room = $this->room('Chesapeake Room');
+        $api  = $this->api();
+
+        self::assertNull($api->book_room($room['spaces_id'], 28, "$day 10:00:00", "$day 09:00:00", ''));
+        self::assertNull($api->book_room($room['spaces_id'], 28, "$day 09:00:00", date('Y-m-d', strtotime("$day +31 days")) . ' 09:00:00', ''));
+        self::assertSame([], $this->rows('SELECT 1 FROM spaces_bookings'));
+    }
+
+    public function testABookingStillMovesAfterItsRoomIsSwitchedToApproval(): void
+    {
+        $day  = $this->workday(7);
+        $room = $this->room('Chesapeake Room');
+        $api  = $this->api();
+        $id   = (int) $api->book_room($room['spaces_id'], 28, "$day 09:00:00", "$day 10:00:00", '');
+        $this->db->exec("UPDATE spaces SET approval = 'always' WHERE spaces_id = {$room['spaces_id']}");
+
+        self::assertTrue($api->move_booking($id, "$day 11:00:00", "$day 12:00:00"), 'the move adds no need for approval it did not already have');
+        self::assertNull($api->book_room($room['spaces_id'], 28, "$day 13:00:00", "$day 14:00:00", ''), 'but nothing new is booked there');
+    }
 }

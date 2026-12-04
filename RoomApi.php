@@ -19,6 +19,11 @@ use estuaries\Core;
  * the moment it books, and a pending room is not a room. 'always' rooms are
  * therefore left out altogether (room_busy() included); an 'overnight' room
  * is offered for any same-day window.
+ *
+ * Never call these inside a transaction of your own: a booking or a move
+ * takes the room's lock in a short transaction of its own (RoomBookings'
+ * class comment), and DB cannot nest one. Called inside one, book_room()
+ * answers null and move_booking() false, having changed nothing.
  */
 final class RoomApi
 {
@@ -77,6 +82,11 @@ final class RoomApi
      */
     public function room_busy(string $from, string $to): array
     {
+        //Which rooms are listed is decided for the whole range, not per slot:
+        //an 'overnight' room is listed even when the range crosses midnight.
+        //That is fine while Meetings' slots stay within one day (the
+        //9:30–3:30 rule); a slot that crossed midnight would be offered an
+        //overnight room that book_room() then refuses.
         $ids = [];
         foreach ($this->inventory->all('room') as $r) {
             if (($r['approval'] ?? 'never') !== 'always') {
@@ -117,23 +127,38 @@ final class RoomApi
 
     /**
      * Move a booking to a new window: refused when another booking clashes
-     * (its own old time does not) or when the new window would need
-     * approval.
+     * (its own old time does not) or when the move would make it need
+     * approval it did not need where it was (a same-day booking of an
+     * 'overnight' room moved across midnight). A booked row whose room was
+     * switched to approval after it was booked — its current window needs
+     * approval too — still moves: the move adds no need that was not
+     * already waived, and Meetings' Change keeps working.
      */
     public function move_booking(int $spaces_bookings_id, string $from, string $to): bool
     {
         $row = $this->bookings->get($spaces_bookings_id);
 
-        if ($row === null || RoomBookings::needs_approval((string) ($row['approval'] ?? 'never'), $from, $to)) {
+        if ($row === null) {
+            return false;
+        }
+
+        $approval = (string) ($row['approval'] ?? 'never');
+        $was      = RoomBookings::needs_approval($approval, (string) $row['starts_at'], (string) $row['ends_at']);
+
+        if (RoomBookings::needs_approval($approval, $from, $to) && !($was && ($row['status'] ?? '') === 'booked')) {
             return false;
         }
 
         return $this->bookings->move($spaces_bookings_id, $from, $to);
     }
 
-    /** Cancel a booking: its event deleted, then the row canceled. */
+    /**
+     * Free a booking's room: its event deleted, then the row canceled — the
+     * row is canceled even when the calendar refuses (the event is logged as
+     * orphaned), since no caller in Meetings reads this answer.
+     */
     public function release_booking(int $spaces_bookings_id): bool
     {
-        return $this->bookings->cancel($spaces_bookings_id);
+        return $this->bookings->release($spaces_bookings_id);
     }
 }

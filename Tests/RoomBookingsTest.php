@@ -3,9 +3,14 @@ declare(strict_types=1);
 
 namespace estuaries_modules\Spaces\Tests;
 
+use estuaries\DB;
+use estuaries_modules\Spaces\Inventory;
 use estuaries_modules\Spaces\RoomBookings;
 use estuaries_modules\Spaces\Tests\Support\RecordingCalendar;
 use estuaries_modules\Spaces\Tests\Support\SpacesHarness;
+use estuaries_modules\Spaces\Tests\Support\SpacesSchema;
+use ReflectionProperty;
+use Tests\Support\SqliteDB;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -171,30 +176,74 @@ final class RoomBookingsTest extends TestCase
 
     /* ---------------------------------------------------------------- book */
 
-    public function testTheLostRacePathCancelsItsOwnClaimAndSaysTheRoomIsTaken(): void
+    public function testTwoRequestsForOneRoomTakeItsLockInTurnAndOnlyOneWins(): void
     {
-        $room = $this->room('Chesapeake Room', ['google_calendar_id' => 'rooms@example.test']);
-        $day  = $this->workday(7);
+        [$a, $b] = $this->twoConnections();
+        $room    = $this->room('Chesapeake Room');
+        $day     = $this->workday(7);
+        $first   = $this->roomBookingsOn($a);
+        $second  = $this->roomBookingsOn($b);
 
-        //A rival request books the same window between our busy() check and
-        //our INSERT: the trigger slips its row in first, so it takes the
-        //smaller id — what AUTO_INCREMENT does for the request that got there
-        //first on MySQL.
-        $this->db->exec("CREATE TRIGGER rival BEFORE INSERT ON spaces_bookings
-                          WHEN NEW.google_event_id LIKE 'claim:%'
-                          BEGIN
-                            INSERT INTO spaces_bookings (spaces_id, user_id, submitter_user_id, starts_at, ends_at, status, google_event_id)
-                            VALUES (NEW.spaces_id, 30, 30, '$day 09:30:00', '$day 10:30:00', 'booked', 'ev-rival');
-                          END");
+        //Request A is between its lock and its commit (it has checked busy()
+        //and is about to insert) when request B arrives for the same window.
+        self::assertTrue($a->begin_transaction());
+        self::assertTrue($a->update('UPDATE spaces SET spaces_id = spaces_id WHERE spaces_id = :id', ['id' => $room['spaces_id']]));
+
+        //B cannot get past the lock (MySQL makes it wait; SQLite, with no
+        //busy timeout, refuses at once) — so it never checks a stale room.
+        self::assertSame(
+            ['ok' => false, 'message' => 'The room could not be booked just now, so nothing was booked. Try again in a minute.'],
+            $second->book($room, ['user_id' => 30, 'users_external_id' => null], 30, "$day 09:30:00", "$day 10:30:00", '')
+        );
+        self::assertFalse($b->in_transaction(), 'B left nothing open');
+
+        //A finishes: its booking is in and committed.
+        $a->insert(
+            "INSERT INTO spaces_bookings (spaces_id, user_id, submitter_user_id, starts_at, ends_at, status)
+             VALUES (:room, 28, 28, :f, :t, 'booked')",
+            ['room' => $room['spaces_id'], 'f' => "$day 09:00:00", 't' => "$day 10:00:00"]
+        );
+        self::assertTrue($a->commit());
+
+        //B again, now through the lock: it sees A's row and is refused.
+        self::assertSame(
+            'Chesapeake Room is booked for some of that time. Pick another room or other times.',
+            $second->book($room, ['user_id' => 30, 'users_external_id' => null], 30, "$day 09:30:00", "$day 10:30:00", '')['message']
+        );
+        self::assertTrue($first->book($room, $this->me(), 28, "$day 10:00:00", "$day 11:00:00", '')['ok'], 'and the lock is free again');
+        self::assertSame(
+            [[28, "$day 09:00:00"], [28, "$day 10:00:00"]],
+            array_map(static fn ($r) => [(int) $r['user_id'], $r['starts_at']], $this->rows("SELECT user_id, starts_at FROM spaces_bookings ORDER BY starts_at"))
+        );
+    }
+
+    public function testABookingInsideACallersTransactionIsRefusedAndLeavesItOpen(): void
+    {
+        $room = $this->room('Chesapeake Room');
+        $day  = $this->workday(7);
+        self::assertTrue($this->db->begin_transaction());
 
         $r = $this->roomBookings()->book($room, $this->me(), 28, "$day 09:00:00", "$day 10:00:00", '');
 
-        self::assertSame(['ok' => false, 'message' => 'Chesapeake Room is booked for some of that time. Pick another room or other times.'], $r);
+        self::assertSame('The room could not be booked just now, so nothing was booked. Try again in a minute.', $r['message']);
+        self::assertTrue($this->db->in_transaction(), "the caller's transaction is still the caller's");
+        $this->db->roll_back();
+        self::assertSame([], $this->rows('SELECT 1 FROM spaces_bookings'));
+    }
+
+    public function testBookRefusesABackwardsOrOverlongWindowWhoeverCalls(): void
+    {
+        $room = $this->room('Chesapeake Room');
+        $day  = $this->workday(7);
+        $rb   = $this->roomBookings();
+
+        self::assertSame('The end has to come after the start.', $rb->book($room, $this->me(), 28, "$day 10:00:00", "$day 10:00:00", '')['message']);
+        self::assertSame('The end has to come after the start.', $rb->book($room, $this->me(), 28, "$day 10:00:00", "$day 09:00:00", '')['message']);
         self::assertSame(
-            [['user_id' => 30, 'status' => 'booked', 'google_event_id' => 'ev-rival'], ['user_id' => 28, 'status' => 'canceled', 'google_event_id' => null]],
-            $this->rows('SELECT user_id, status, google_event_id FROM spaces_bookings ORDER BY spaces_bookings_id')
+            'A room can be booked for up to 30 days at a time.',
+            $rb->book($room, $this->me(), 28, "$day 09:00:00", date('Y-m-d', strtotime("$day +31 days")) . ' 09:00:00', '')['message']
         );
-        self::assertSame([], $this->calendar->calls, 'the loser never makes an event');
+        self::assertSame([], $this->rows('SELECT 1 FROM spaces_bookings'));
     }
 
     public function testABookingMakesATimedEventOnTheRoomsCalendarAndKeepsItsId(): void
@@ -348,26 +397,78 @@ final class RoomBookingsTest extends TestCase
         );
     }
 
-    public function testAMoveThatLosesARaceStepsBack(): void
+    public function testAMoveWaitsForTheRoomsLock(): void
+    {
+        [$a, $b] = $this->twoConnections();
+        $room    = $this->room('Chesapeake Room');
+        $day     = $this->workday(7);
+        $mine    = $this->roomBookingsOn($b)->book($room, $this->me(), 28, "$day 09:00:00", "$day 10:00:00", '')['id'];
+
+        self::assertTrue($a->begin_transaction());
+        $a->update('UPDATE spaces SET spaces_id = spaces_id WHERE spaces_id = :id', ['id' => $room['spaces_id']]);
+
+        self::assertFalse($this->roomBookingsOn($b)->move($mine, "$day 14:00:00", "$day 15:00:00"));
+        self::assertFalse($b->in_transaction());
+        $a->roll_back();
+
+        self::assertTrue($this->roomBookingsOn($b)->move($mine, "$day 14:00:00", "$day 15:00:00"));
+    }
+
+    public function testAMoveTheCalendarRefusesIsKeptAndNeverLandsBackOnARival(): void
+    {
+        $room = $this->room('Chesapeake Room', ['google_calendar_id' => 'rooms@example.test']);
+        $day  = $this->workday(7);
+        $rb   = $this->roomBookings();
+        $mine = $rb->book($room, $this->me(), 28, "$day 09:00:00", "$day 10:00:00", '')['id'];
+        $this->calendar->update_answer = false;
+
+        self::assertTrue($rb->move($mine, "$day 14:00:00", "$day 15:00:00"), 'the room is what the database says');
+        self::assertSame(['Spaces' => 'move', 'stale_event_time' => 'ev-1'], unserialize($this->rows('SELECT message FROM core_logger')[0]['message']));
+
+        //Someone takes the old time at once; nothing ever puts the move back on it.
+        self::assertTrue($rb->book($room, ['user_id' => 30, 'users_external_id' => null], 30, "$day 09:00:00", "$day 10:00:00", '')['ok']);
+        self::assertSame(
+            [["$day 09:00:00", 30], ["$day 14:00:00", 28]],
+            array_map(static fn ($r) => [$r['starts_at'], (int) $r['user_id']], $this->rows("SELECT starts_at, user_id FROM spaces_bookings WHERE status = 'booked' ORDER BY starts_at"))
+        );
+    }
+
+    public function testMoveRefusesABackwardsWindow(): void
     {
         $room = $this->room('Chesapeake Room');
         $day  = $this->workday(7);
         $rb   = $this->roomBookings();
         $mine = $rb->book($room, $this->me(), 28, "$day 09:00:00", "$day 10:00:00", '')['id'];
 
-        //Someone books the new window between the move's check and its write.
-        $this->db->exec("CREATE TRIGGER rival AFTER UPDATE OF starts_at ON spaces_bookings
-                          WHEN NOT EXISTS (SELECT 1 FROM spaces_bookings WHERE user_id = 30)
-                          BEGIN
-                            INSERT INTO spaces_bookings (spaces_id, user_id, submitter_user_id, starts_at, ends_at, status)
-                            VALUES (NEW.spaces_id, 30, 30, '$day 14:00:00', '$day 15:00:00', 'booked');
-                          END");
+        self::assertFalse($rb->move($mine, "$day 11:00:00", "$day 10:00:00"));
+    }
 
-        self::assertFalse($rb->move($mine, "$day 14:00:00", "$day 15:00:00"));
-        self::assertSame(
-            [['starts_at' => "$day 09:00:00", 'ends_at' => "$day 10:00:00"]],
-            $this->rows('SELECT starts_at, ends_at FROM spaces_bookings WHERE spaces_bookings_id = :id', ['id' => $mine])
-        );
+    /* ------------------------------------------------------------- release */
+
+    public function testReleaseFreesTheRoomEvenWhenTheCalendarRefusesAndLogsTheEvent(): void
+    {
+        $room = $this->room('Chesapeake Room', ['google_calendar_id' => 'rooms@example.test']);
+        $day  = $this->workday(7);
+        $rb   = $this->roomBookings();
+        $id   = $rb->book($room, $this->me(), 28, "$day 09:00:00", "$day 10:00:00", '')['id'];
+        $this->calendar->delete_answer = false;
+
+        self::assertTrue($rb->release($id));
+        self::assertSame([['status' => 'canceled', 'google_event_id' => null]], $this->rows('SELECT status, google_event_id FROM spaces_bookings'));
+        self::assertSame(['Spaces' => 'release', 'orphaned_calendar_event' => 'ev-1'], unserialize($this->rows('SELECT message FROM core_logger')[0]['message']));
+        self::assertFalse($rb->release($id), 'already released');
+    }
+
+    public function testReleaseWithAWillingCalendarDeletesAndLogsNothing(): void
+    {
+        $room = $this->room('Chesapeake Room', ['google_calendar_id' => 'rooms@example.test']);
+        $day  = $this->workday(7);
+        $rb   = $this->roomBookings();
+        $id   = $rb->book($room, $this->me(), 28, "$day 09:00:00", "$day 10:00:00", '')['id'];
+
+        self::assertTrue($rb->release($id));
+        self::assertSame(['action' => 'delete', 'args' => ['rooms@example.test', 'ev-1']], end($this->calendar->calls));
+        self::assertSame([], $this->rows('SELECT 1 FROM core_logger'));
     }
 
     /* ------------------------------------------------------ approve / deny */
@@ -403,6 +504,20 @@ final class RoomBookingsTest extends TestCase
         $this->calendar->delete_answer = true;
         self::assertTrue($rb->deny($id, 40, 'Busy'));
         self::assertSame([['status' => 'denied', 'google_event_id' => null]], $this->rows('SELECT status, google_event_id FROM spaces_bookings'));
+    }
+
+    public function testApproveIsRefusedWhileAnotherBookingOverlaps(): void
+    {
+        $room = $this->room('Board Room', ['approval' => 'always']);
+        $day  = $this->workday(7);
+        $rb   = $this->roomBookings();
+        $id   = $rb->book($room, $this->me(), 28, "$day 09:00:00", "$day 10:00:00", '')['id'];
+        $this->db->exec("INSERT INTO spaces_bookings (spaces_id, user_id, submitter_user_id, starts_at, ends_at, status)
+                         VALUES ({$room['spaces_id']}, 30, 30, '$day 09:30:00', '$day 10:30:00', 'booked')");
+
+        self::assertFalse($rb->approve($id, 40));
+        self::assertSame([['status' => 'pending']], $this->rows('SELECT status FROM spaces_bookings WHERE spaces_bookings_id = :id', ['id' => $id]));
+        self::assertFalse($this->db->in_transaction());
     }
 
     /* ------------------------------------------------------------- reading */
@@ -477,5 +592,52 @@ final class RoomBookingsTest extends TestCase
 
         self::assertNull($this->roomBookings()->get($id));
         self::assertFalse($this->roomBookings()->cancel($id), 'a desk day is not a room booking to cancel');
+    }
+
+    /* ------------------------------------------------------------ helpers */
+
+    /**
+     * Two database connections to one SQLite file, as two requests have
+     * two connections to MySQL. No busy timeout: a connection that cannot
+     * get the write lock is refused at once rather than waiting. The
+     * harness's db and core move onto the first, so its helpers (room(),
+     * rows()) write and read the shared file.
+     *
+     * @return array{0:SqliteDB, 1:SqliteDB}
+     */
+    private function twoConnections(): array
+    {
+        $file = $this->scratch . '/race.sqlite';
+        $make = static function () use ($file): SqliteDB {
+            $db  = new SqliteDB();
+            $pdo = new \Pdo\Sqlite('sqlite:' . $file, null, null, [\PDO::ATTR_TIMEOUT => 0]);
+            $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+            $pdo->createFunction('NOW', static fn(): string => date('Y-m-d H:i:s'), 0);
+            $pdo->createFunction('LAST_INSERT_ID', static fn(): int => (int) $pdo->lastInsertId(), 0);
+            $db->pdo = $pdo;
+            (new ReflectionProperty(DB::class, 'dbh'))->setValue($db, $pdo);
+            (new ReflectionProperty(DB::class, 'dbh_trusted'))->setValue($db, $pdo);
+
+            return $db;
+        };
+
+        $a = $make();
+        SpacesSchema::create($a);
+        $b = $make();
+
+        $this->db       = $a;
+        $this->core->db = $a;
+        $this->person(28, 'Kevin', 'Bruce');
+        $this->person(30, 'Ada', 'Lovelace');
+
+        return [$a, $b];
+    }
+
+    private function roomBookingsOn(SqliteDB $db): RoomBookings
+    {
+        $core     = clone $this->core;
+        $core->db = $db;
+
+        return new RoomBookings($core, $this->calendar, new Inventory($db));
     }
 }

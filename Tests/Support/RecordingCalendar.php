@@ -32,6 +32,9 @@ final class RecordingCalendar implements Calendar
      */
     public string|false $next_create = 'ev-1';
 
+    /** update()'s answer whenever there is something to actually update. */
+    public bool $update_answer = true;
+
     /** delete()'s answer whenever there is something to actually delete. */
     public bool $delete_answer = true;
 
@@ -63,7 +66,7 @@ final class RecordingCalendar implements Calendar
 
         $this->calls[] = ['action' => 'update', 'args' => [$calendar_id, $event_id, $title, $from, $to, $description, $all_day]];
 
-        return true;
+        return $this->update_answer;
     }
 
     public function delete(string $calendar_id, string $event_id): bool
