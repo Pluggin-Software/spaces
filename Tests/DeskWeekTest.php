@@ -321,6 +321,18 @@ final class DeskWeekTest extends TestCase
 
     /* ------------------------------------------------------------ the tabs */
 
+    /**
+     * A page runs its module through process() (Core::run_module_class_process),
+     * never a route by name. process() returning '' left /apps/spaces blank.
+     */
+    public function testThePageGetsTheModulesOwnScreen(): void
+    {
+        $out = (string) $this->spaces->process([], []);
+
+        self::assertStringContainsString('es_sp_tabs', $out);
+        self::assertSame($this->spaces->rout_index(), $out);
+    }
+
     /** Least friction: a site with only rooms never lands on an empty grid. */
     public function testTheFirstTabIsRoomsWhenThereAreNoDesks(): void
     {

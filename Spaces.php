@@ -725,9 +725,14 @@ class Spaces extends Modules implements ModulesInterface
         return $post;
     }
 
+    /**
+     * How a page runs the module (Core::run_module_class_process): the URL
+     * after m~ picks the rout_ method. No usemethod branch, ever — see
+     * RequestSurfaceTest::testTheDangerousMethodsAreNotReachable.
+     */
     public function process($get = [], $post = [])
     {
-        return '';
+        return parent::view($get['id'] ?? null, $get, $post);
     }
 
     public function add($get = [], $post = [])
