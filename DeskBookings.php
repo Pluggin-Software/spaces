@@ -331,8 +331,9 @@ final class DeskBookings
 
     /**
      * The calendar event's title: "{name} at desk {label}". Staff are their
-     * first name and last initial (a shared calendar, read at a glance),
-     * a guest their own name.
+     * first name and last initial (a shared calendar, read at a glance); a
+     * guest is their own name marked "(guest)": "Jane Doe (guest) at desk
+     * 0101-A" (Kevin, 2026-12-03).
      *
      * @param array{user_id?:?int, users_external_id?:?int} $who
      */
@@ -343,10 +344,12 @@ final class DeskBookings
         if ($external > 0) {
             $row  = $this->db->select('SELECT username FROM users_external WHERE users_external_id = :id', ['id' => $external], true);
             $name = trim((string) ($row['username'] ?? ''));
-        } else {
-            $row  = $this->db->select('SELECT user_first, user_last FROM users WHERE user_id = :id', ['id' => (int) ($who['user_id'] ?? 0)], true);
-            $name = trim(($row['user_first'] ?? '') . ' ' . strtoupper(mb_substr((string) ($row['user_last'] ?? ''), 0, 1)));
+            //Kevin, 2026-12-03: a guest stays marked on the shared calendar.
+            return ($name !== '' ? $name : 'Someone') . ' (guest) at desk ' . Inventory::label($desk);
         }
+
+        $row  = $this->db->select('SELECT user_first, user_last FROM users WHERE user_id = :id', ['id' => (int) ($who['user_id'] ?? 0)], true);
+        $name = trim(($row['user_first'] ?? '') . ' ' . strtoupper(mb_substr((string) ($row['user_last'] ?? ''), 0, 1)));
 
         return ($name !== '' ? $name : 'Someone') . ' at desk ' . Inventory::label($desk);
     }
@@ -442,7 +445,7 @@ final class DeskBookings
                 'date'      => $date,
                 'short'     => date('D M j', strtotime($date)),
                 'long'      => date('l, F j', strtotime($date)),
-                'today'     => $date === date('Y-m-d'),
+                'today'     => $date === $today,
                 'spaces_id' => (int) $r['spaces_id'],
                 'desk'      => $e(trim($r['room_number'] . '-' . $r['desk_number'])),
                 //a guest this person booked, named so the line is not mistaken for theirs

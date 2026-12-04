@@ -27,9 +27,10 @@ interface Calendar
 
     /**
      * true when blank, when deleted, and when Google says 404/410 (already
-     * gone — not a failure, the event is off the calendar either way); never
-     * called with a claim token (a booking whose event never finished being
-     * created has nothing on the calendar to remove).
+     * gone — not a failure, the event is off the calendar either way). Also
+     * true, with nothing called, for a claim token ("claim:…"): a booking
+     * whose event never finished being created has nothing on the calendar
+     * to remove, and DeskBookings::cancel() hands one over as it finds it.
      */
     public function delete(string $calendar_id, string $event_id): bool;
 

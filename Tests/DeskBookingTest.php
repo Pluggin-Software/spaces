@@ -418,7 +418,7 @@ final class DeskBookingTest extends TestCase
             [['user_id' => null, 'users_external_id' => $guest, 'submitter_user_id' => 28]],
             $this->rows('SELECT user_id, users_external_id, submitter_user_id FROM spaces_bookings')
         );
-        self::assertSame('A Guest at desk 0101-A', $this->calendar->calls[0]['args'][1]);
+        self::assertSame('A Guest (guest) at desk 0101-A', $this->calendar->calls[0]['args'][1]);
     }
 
     /* --------------------------------------------------------------- answer */
@@ -665,6 +665,27 @@ final class DeskBookingTest extends TestCase
 
         self::assertSame([$this->workday(6)], array_column($this->deskBookings()->upcoming(['type' => 'external', 'id' => 5])['rows'], 'date'), "a guest's own");
         self::assertSame(['rows' => [], 'more' => false], $this->deskBookings()->upcoming(['type' => 'internal', 'id' => 0]));
+    }
+
+    public function testTheTitleMarksAGuestAndNotStaff(): void
+    {
+        $desk = $this->desk('0101', 'A');
+        $this->db->insert("INSERT INTO users_external (users_external_id, username, user_email) VALUES (5, 'Jane Doe', 'jane@example.org')");
+        $bookings = $this->deskBookings();
+
+        self::assertSame('Jane Doe (guest) at desk 0101-A', $bookings->title($desk, ['user_id' => null, 'users_external_id' => 5]));
+        self::assertSame('Kevin B at desk 0101-A', $bookings->title($desk, ['user_id' => 28, 'users_external_id' => null]));
+    }
+
+    public function testUpcomingMarksTodayByTheDateItIsGiven(): void
+    {
+        $a = $this->desk('0101', 'A');
+        $this->deskBooking($a, 28, $this->workday(5));
+        $this->deskBooking($a, 28, $this->workday(6));
+
+        $rows = $this->deskBookings()->upcoming(['type' => 'internal', 'id' => 28], false, 8, $this->workday(6))['rows'];
+
+        self::assertSame([[$this->workday(6), true]], array_map(static fn (array $r): array => [$r['date'], $r['today']], $rows));
     }
 
     /* ------------------------------------------------------------- helpers */
