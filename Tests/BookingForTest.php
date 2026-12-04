@@ -3,8 +3,10 @@ declare(strict_types=1);
 
 namespace estuaries_modules\Spaces\Tests;
 
+use estuaries_modules\Spaces\Spaces;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\Paths;
+use Tests\Support\SourceOf;
 
 /**
  * "Booking for: {name} · Change", moved from Desk Reservations' own
@@ -57,10 +59,17 @@ final class BookingForTest extends TestCase
         $this->assertMatchesRegularExpression('/<button type="button" class="[^"]*es_sp_for_me" hidden>Back to me<\/button>/', $t, 'hidden until it means something');
     }
 
-    /** The name the template prints raw is escaped where it is made. */
+    /**
+     * The name the template prints raw is escaped where it is made.
+     *
+     * Read through SourceOf::method() rather than file_get_contents():
+     * Spaces is trait-split (Concerns/…), so rout_index() — where me_name
+     * is built — could move into a trait without this test's assumption
+     * about which file to open ever needing to change.
+     */
     public function testTheNameIsEscapedOnTheServer(): void
     {
-        $php = file_get_contents(Paths::module('Spaces') . '/Spaces.php');
+        $php = SourceOf::method(Spaces::class, 'rout_index');
 
         $this->assertStringContainsString("\$temp['me_name'] = htmlspecialchars(\$this->person_name(\$me), ENT_QUOTES);", $php);
     }
