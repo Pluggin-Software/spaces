@@ -371,6 +371,48 @@ final class SwitchoverTest extends TestCase
         self::assertSame(1, (int) $this->rows("SELECT COUNT(*) AS n FROM spaces_import_map WHERE source = 'desk'")[0]['n']);
     }
 
+    /**
+     * A failed LAST step (turning Desk Reservations off) stops the whole
+     * Switch there — SWITCHED_AT is never set — but everything the five
+     * earlier steps already committed (and recorded in the map) stays, and
+     * rollback() can still undo exactly that, reading the map alone, with
+     * no SWITCHED_AT to go by.
+     */
+    public function testAFailedStepStopsTheSwitchButRollbackStillUndoesWhatDidHappen(): void
+    {
+        $this->expects_db_errors = true;
+
+        $this->page('/apps/desk-reservations', 'DeskReservations', roles: '51', parent: 4, order: 3);
+        $sp = $this->page('/apps/spaces', 'Spaces', roles: '1,2,900');
+        $this->switchModules(['DeskReservations' => true, 'Spaces' => true]);
+
+        $this->db->exec(
+            "CREATE TRIGGER fail_core_modules_desk_reservations
+             BEFORE INSERT ON core_modules
+             WHEN NEW.module_name = 'DeskReservations'
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END"
+        );
+
+        $result = $this->switchover()->switch(28);
+
+        self::assertFalse($result['ok']);
+        self::assertStringContainsString('Desk Reservations off', $result['message']);
+        self::assertNull(Settings::get($this->core, Switchover::SWITCHED_AT));
+        // the page move (and its redirect) already committed before the failed step
+        self::assertSame(1, (int) $this->rows("SELECT COUNT(*) AS n FROM spaces_import_map WHERE source = 'page'")[0]['n']);
+        self::assertSame(4, (int) $this->rows('SELECT parent_id FROM core_pages WHERE core_pages_id = :id', ['id' => $sp])[0]['parent_id']);
+
+        $this->db->exec('DROP TRIGGER fail_core_modules_desk_reservations');
+
+        $rollback_result = $this->switchover()->rollback(28);
+
+        self::assertTrue($rollback_result['ok'], implode("\n", $rollback_result['steps']));
+        self::assertSame(0, (int) $this->rows('SELECT COUNT(*) AS n FROM spaces_import_map')[0]['n']);
+        self::assertSame(0, (int) $this->rows('SELECT parent_id FROM core_pages WHERE core_pages_id = :id', ['id' => $sp])[0]['parent_id']);
+        self::assertSame([], $this->rows('SELECT 1 FROM core_redirects WHERE deleted = 0'));
+        self::assertFalse(Switchover::live($this->core));
+    }
+
     /* =====================================================================
      * import screen / handlers once live
      * ================================================================== */

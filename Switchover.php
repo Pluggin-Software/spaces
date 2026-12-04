@@ -231,12 +231,17 @@ final class Switchover
             return ['ok' => false, 'steps' => [], 'made_since' => $empty_made_since, 'message' => 'Only a Super User or Admin may roll Spaces back.'];
         }
 
+        // SWITCHED_AT is only ever set as switch()'s own last step, so a
+        // switch that stopped partway (a failed later step) never sets it —
+        // and that is exactly the Switch this must still be able to undo
+        // "from the map alone". Refuse only when there is truly nothing to
+        // roll back either way.
         $switched_at = Settings::get($this->core, self::SWITCHED_AT);
-        if ($switched_at === null) {
+        if ($switched_at === null && !$this->hasAnythingToRollBack()) {
             return ['ok' => false, 'steps' => [], 'made_since' => $empty_made_since, 'message' => 'This site has not switched to Spaces.'];
         }
 
-        $made_since = $this->madeSince($switched_at);
+        $made_since = $switched_at !== null ? $this->madeSince($switched_at) : $empty_made_since;
         $steps = [];
 
         $off = $this->restoreModule();
@@ -717,6 +722,13 @@ final class Switchover
 
             Modules::set_enabled($this->core, 'DeskReservations', false);
 
+            //set_enabled() answers the state it ASKED for, not necessarily
+            //the state the write actually landed in (its own INSERT is
+            //unchecked) — re-read the real row rather than trust that.
+            if (Modules::is_enabled($this->core, 'DeskReservations')) {
+                throw new \RuntimeException('could not turn Desk Reservations off');
+            }
+
             if (!$this->recordMap(self::SOURCE_MODULE, 0, $restore)) {
                 throw new \RuntimeException('could not record Desk Reservations being turned off');
             }
@@ -1029,6 +1041,23 @@ final class Switchover
             'room'     => (int) ($room['n'] ?? 0),
             'meetings' => $meetings,
         ];
+    }
+
+    /** Any Switchover-sourced map row at all — a switch() that stopped before its last step still left some of these. */
+    private function hasAnythingToRollBack(): bool
+    {
+        $db = $this->core->db;
+
+        foreach ([
+            self::SOURCE_MODULE, self::SOURCE_PLACEMENT, self::SOURCE_QL_HIDDEN, self::SOURCE_QL_SITE,
+            self::SOURCE_QL_MINE, self::SOURCE_REDIRECT, self::SOURCE_PAGE, self::SOURCE_ROLE_GRANT_SWITCH,
+        ] as $source) {
+            if ($db->select('SELECT 1 FROM spaces_import_map WHERE source = :s', ['s' => $source], true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /* =====================================================================
