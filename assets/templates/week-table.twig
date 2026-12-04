@@ -30,7 +30,7 @@
 </div>
 
 <div class="es_sp_tablescroll">
-<table class="es_sp_table" role="grid" aria-labelledby="es_sp_weektitle" aria-describedby="es_sp_grid_help" data-show-col="{{ show_col }}">
+<table class="es_sp_table" role="grid" aria-labelledby="es_sp_weektitle" aria-describedby="es_sp_grid_help" data-show-col="{{ show_col }}" data-has-rooms="{{ plan.has_rooms ? '1' : '0' }}">
     <thead>
         <tr>
             <th scope="col" class="es_sp_deskcol">Desk</th>
@@ -167,7 +167,7 @@
     <div class="es_sp_plan_wrap">
     <svg class="es_sp_plan" viewBox="0 0 100 {{ plan.height }}" role="img" aria-labelledby="es_sp_plan_title es_sp_plan_desc" data-col="{{ show_col }}" data-ratio="{{ plan.ratio }}"{% if plan.can_arrange %} data-can-arrange{% endif %}>
         <title id="es_sp_plan_title">{{ plan.alt ?: 'Office floor plan' }}</title>
-        <desc id="es_sp_plan_desc">{{ day.long }}: {% if day.holiday %}office closed{% elseif day.past %}a day that has passed{% else %}{{ day.free }} of {{ desk_count }} desks free{% endif %}. Desk locations are listed below the plan.</desc>
+        <desc id="es_sp_plan_desc">{{ day.long }}: {% if day.holiday %}office closed{% elseif day.past %}a day that has passed{% else %}{{ day.free }} of {{ desk_count }} desks free{% endif %}. {% if plan.has_rooms %}Desk and room locations are listed below the plan.{% else %}Desk locations are listed below the plan.{% endif %}</desc>
         <image class="es_sp_plan_img" href="{{ plan.image }}" x="0" y="0" width="100" height="{{ plan.height }}" preserveAspectRatio="none"/>
         {% for d in plan.desks %}
             <g class="es_sp_plan_desk es_sp_{{ d.states[show_col] }}" data-spaces-id="{{ d.id }}" data-rank="{{ d.rank }}" data-x="{{ d.px }}" data-y="{{ d.py }}" data-w="{{ d.pw }}" data-h="{{ d.ph }}"{% for col, st in d.states %} data-s{{ col }}="{{ st }}"{% endfor %}>

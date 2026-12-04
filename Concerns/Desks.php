@@ -4,6 +4,7 @@ declare(strict_types=0);
 namespace estuaries_modules\Spaces\Concerns;
 
 use estuaries\Templater;
+use estuaries\User;
 use estuaries_modules\Spaces\Holidays;
 use estuaries_modules\Spaces\OffSite;
 
@@ -575,6 +576,55 @@ trait Desks
             //a later task's Reports screen; always the signed-in person's own
             'report_url' => $this->links['reports'] ?? '',
         ]);
+    }
+
+    /**
+     * The "Booking for" picker's fields, shared by the desk page
+     * (rout_index()) and the Rooms page (rout_rooms(), Concerns\Rooms):
+     * the same ids and classes, so one BookingFor (javascript.js) binds to
+     * whichever page rendered them — the two never share a page, so the
+     * duplicate ids are never both in the DOM at once.
+     *
+     * @return array{userdrop:string,user_other_email:string,user_other_name:string,me_id:int,me_name:string}
+     */
+    private function booking_for_vars(): array
+    {
+        $usr = new User($this->core, $this->get, $this->post, $this->session);
+
+        $vars = [];
+        //null, not 0: select_drop() asks isset($required), so a 0 still drew
+        //"Staff member *" — and the field is optional when booking for a guest.
+        $vars['userdrop'] = $usr->user_drop(
+            $this->session['user']['user_id'] ?? null,
+            'Staff member',
+            'user_id',
+            null,
+            select_id: 'useridd',
+            alternate_no_select_label: 'Choose a staff member'
+        );
+        $vars['user_other_email'] = $this->text_type_ahead_autocomplete(
+            'Guest email',
+            'user_other_email',
+            null,
+            'user_other_email',
+            'email',
+            extra_attributes: ['placeholder' => 'Start typing to find a guest'],
+            useclass_to_get_array: 'estuaries\\UsersExternal',
+            usemethod_to_get_array: 'ajax_get_user_by_email'
+        );
+        $vars['user_other_name'] = $this->text(
+            'Guest name',
+            'user_other_name',
+            null,
+            'user_other_name',
+            extra_attributes: ['placeholder' => 'First and last name', 'autocomplete' => 'off']
+        );
+
+        $me = $this->access()->me();
+        $vars['me_id']   = $me;
+        $vars['me_name'] = htmlspecialchars($this->person_name($me), ENT_QUOTES);
+
+        return $vars;
     }
 
     /**

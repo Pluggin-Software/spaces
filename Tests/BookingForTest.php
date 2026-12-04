@@ -63,15 +63,17 @@ final class BookingForTest extends TestCase
      * The name the template prints raw is escaped where it is made.
      *
      * Read through SourceOf::method() rather than file_get_contents():
-     * Spaces is trait-split (Concerns/…), so rout_index() — where me_name
-     * is built — could move into a trait without this test's assumption
-     * about which file to open ever needing to change.
+     * Spaces is trait-split (Concerns/…). me_name moved from rout_index()
+     * into booking_for_vars() (Concerns\Desks, Task 10) once the Rooms page
+     * needed the same picker, so this reads whichever method builds it
+     * without this test's assumption about which one that is ever needing
+     * to change again.
      */
     public function testTheNameIsEscapedOnTheServer(): void
     {
-        $php = SourceOf::method(Spaces::class, 'rout_index');
+        $php = SourceOf::method(Spaces::class, 'booking_for_vars');
 
-        $this->assertStringContainsString("\$temp['me_name'] = htmlspecialchars(\$this->person_name(\$me), ENT_QUOTES);", $php);
+        $this->assertStringContainsString("\$vars['me_name'] = htmlspecialchars(\$this->person_name(\$me), ENT_QUOTES);", $php);
     }
 
     /** The script keeps the line honest and says each change out loud. */

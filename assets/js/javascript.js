@@ -265,8 +265,10 @@ var DeskWeek = {
         let state = $head.hasClass('es_sp_holiday') ? 'office closed'
             : $head.hasClass('es_sp_past') ? 'a day that has passed'
             : $head.find('.es_sp_count').text().trim().replace(/ free$/, ' desks free');
+        let hasRooms = String(this.body().find('.es_sp_table').data('has-rooms')) === '1';
+        let locations = hasRooms ? 'Desk and room locations are listed below the plan.' : 'Desk locations are listed below the plan.';
         this.body().find('#es_sp_plan_day').text(long);
-        this.body().find('#es_sp_plan_desc').text(long + ': ' + state + '. Desk locations are listed below the plan.');
+        this.body().find('#es_sp_plan_desc').text(long + ': ' + state + '. ' + locations);
     },
 
     /* -------------------------------------------------------------- phones */

@@ -75,10 +75,21 @@ trait SpacesHarness
             'timezone'              => 'America/New_York',
             'site_upload_directory' => '/assets/uploads',
             'url'                   => 'https://example.test',
+            'website_protocol'      => 'https://',
         ];
         $this->core->app_root = $this->scratch;
         $this->core->debug    = true;
         $this->core->session  = &$_SESSION;
+        // Typed, no default; CoreTasks' link and Concerns\Rooms' email links
+        // (Task 10) build off it, as Checkout's own request_authorization()
+        // does off the real one.
+        $this->core->full_base_web_url = 'https://example.test';
+        // Typed, no default; estuaries\User's own parent (UserRegistry)
+        // reads it in its constructor, so booking_for_vars() (Concerns\Desks,
+        // shared by the desk and the Rooms page) needs it even though no
+        // existing test had built a User at runtime before Task 10 (every
+        // prior rout_index() call had no desks, which skips it).
+        $this->core->domain = 'example.test';
 
         // 900/901/902: the three roles Spaces declares (config.php's
         // 'roles'), app_owner 'Spaces' — a migration or the importer finds
@@ -125,12 +136,32 @@ trait SpacesHarness
         }
         $this->spaces->links = $links;
         $this->spaces->internal_links = $links;
+        // A dynamic property (Modules never declares it): the constructor's
+        // $this->base_url = $this->url_up_to_module, never run here.
+        // Concerns\Rooms::approvals_table() reads it for the Deny form's
+        // action (Task 10).
+        $this->spaces->base_url = $links['index'];
 
         // RecordingCalendar does not exist until Task 4; set the override
         // only once the property does, so this harness does not fail every
         // test between now and then.
         if (property_exists($this->spaces, 'calendar_override') && class_exists(RecordingCalendar::class)) {
             $this->spaces->calendar_override = new RecordingCalendar();
+        }
+
+        // Neither property exists until Task 10; guarded the same way, so
+        // this harness does not fail every test written before it. A real
+        // Mailer::sendamail2()/sendmailtoroles() needs FROM_EMAIL, which
+        // nothing here may define (global-constraints.md), and the real
+        // CoreTasks needs core_tasks, a table the harness does not carry —
+        // the same reason RecordingCalendar stands in for GoogleCalendar. A
+        // test that cares what was sent, or that a task was really closed,
+        // replaces either with its own.
+        if (property_exists($this->spaces, 'mailer_override')) {
+            $this->spaces->mailer_override = static fn (string $kind, array $to, string $subject, string $html): bool => true;
+        }
+        if (property_exists($this->spaces, 'tasks_override') && class_exists(NoOpTasks::class)) {
+            $this->spaces->tasks_override = new NoOpTasks();
         }
     }
 
@@ -154,6 +185,59 @@ trait SpacesHarness
         $_SESSION['user']       = ['user_id' => $user_id];
         $this->core->session    = &$_SESSION;
         $this->spaces->session  = $_SESSION;
+
+        // Spaces::access() caches its Access per instance (built once from
+        // the session it saw first); a mid-test role switch must be seen by
+        // every access()-gated handler on $this->spaces, not only
+        // spaces_access()'s own fresh one.
+        if (property_exists($this->spaces, 'access_cached')) {
+            $prop = new ReflectionProperty(\estuaries_modules\Spaces\Spaces::class, 'access_cached');
+            $prop->setAccessible(true);
+            $prop->setValue($this->spaces, null);
+        }
+    }
+
+    /** Grants a role: a `user_roles_lu` row (unique on user_id + user_roles_id, as core 2.70.2 made it). */
+    protected function grant(int $user_id, int $role_id): void
+    {
+        $this->db->insert(
+            'INSERT INTO user_roles_lu (user_id, user_roles_id) VALUES (:user, :role)',
+            ['user' => $user_id, 'role' => $role_id]
+        );
+    }
+
+    /**
+     * A pending room booking, for the approvals tests: a room (made unless
+     * one is handed in) and a live 'pending' row on it, overnight by
+     * default. Returns the new spaces_bookings_id.
+     */
+    protected function pendingBooking(?array $room = null, array $extra = []): int
+    {
+        $room = $room ?? $this->room('Board Room', ['approval' => 'overnight']);
+        $day  = $this->workday(7);
+        $next = date('Y-m-d', strtotime("$day +1 day"));
+
+        $row = array_merge([
+            'spaces_id'         => (int) $room['spaces_id'],
+            'submitter_user_id' => 28,
+            'user_id'           => 28,
+            'users_external_id' => null,
+            'starts_at'         => "$day 17:00:00",
+            'ends_at'           => "$next 09:00:00",
+            'reason'            => '',
+            'status'            => 'pending',
+            'slot_key'          => null,
+            'google_event_id'   => null,
+        ], $extra);
+
+        $columns = array_keys($row);
+
+        return (int) $this->db->insert(
+            'INSERT INTO spaces_bookings (' . implode(', ', $columns) . ') VALUES ('
+                . implode(', ', array_map(static fn(string $c): string => ':' . $c, $columns)) . ')',
+            $row,
+            true
+        );
     }
 
     /**

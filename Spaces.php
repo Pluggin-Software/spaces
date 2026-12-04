@@ -10,7 +10,6 @@ use estuaries\Modules;
 use estuaries\ModulesInterface;
 use estuaries\Settings;
 use estuaries\Templater;
-use estuaries\User;
 use estuaries\UsersExternal;
 
 /**
@@ -38,6 +37,7 @@ class Spaces extends Modules implements ModulesInterface
     use Concerns\Desks;
     use Concerns\OffSiteDays;
     use Concerns\Plan;
+    use Concerns\Rooms;
 
     /*
      * generate_standard_holidays is the Holidays admin screen's generator
@@ -55,6 +55,13 @@ class Spaces extends Modules implements ModulesInterface
      * ajax_plan_upload, ajax_plan_save and ajax_plan_discard
      * (Concerns\Plan) are the floor plan editor's writes; all three are
      * admin-only (access()->is_admin()).
+     * ajax_room_picks and submit_room_booking (Concerns\Rooms) check
+     * access()->may_use() (signed in AND holding a Spaces role, same as
+     * booking a desk); cancel_booking (Concerns\Rooms, shared by desk and
+     * room bookings) checks signed_in() and then that the caller is the
+     * person it is for, its submitter, or an admin. ajax_approvals_table,
+     * approval_approve and approval_deny (Concerns\Rooms) check
+     * access()->is_approver() ([Spaces] Approver, by name, or an admin).
      * Every later task that adds a handler extends this list and gives it
      * its own sign-in/role check (root CLAUDE.md, "POST handling";
      * global-constraints.md, "The request surface").
@@ -71,6 +78,12 @@ class Spaces extends Modules implements ModulesInterface
         'ajax_plan_upload',
         'ajax_plan_save',
         'ajax_plan_discard',
+        'ajax_room_picks',
+        'submit_room_booking',
+        'cancel_booking',
+        'ajax_approvals_table',
+        'approval_approve',
+        'approval_deny',
     ];
 
     /*
@@ -158,6 +171,18 @@ class Spaces extends Modules implements ModulesInterface
 
     /** A test's guest lookup (a stub), set directly; never set on a real request. */
     public ?UsersExternal $users_external_override = null;
+
+    /**
+     * A test's mailer (Concerns\Rooms): fn (string $kind, array $to, string
+     * $subject, string $html): bool, called in place of
+     * Mailer::sendmailtoroles()/sendamail2() when set. $kind is 'roles' for
+     * an approver notice, 'direct' for a person's own receipt or decision.
+     * Never set on a real page request.
+     */
+    public ?\Closure $mailer_override = null;
+
+    /** A test's CoreTasks (Concerns\Rooms), set directly; never set on a real request. */
+    public ?\estuaries\CoreTasks $tasks_override = null;
 
     /** The week the page is showing, as posted with a click; 0 when it said nothing. */
     private int $answer_week = 0;
@@ -304,6 +329,18 @@ class Spaces extends Modules implements ModulesInterface
     protected function desk_bookings(): DeskBookings
     {
         return new DeskBookings($this->core, $this->calendar(), $this->inventory(), new Holidays($this->db), $this->desk_calendar_id());
+    }
+
+    /**
+     * Room windows: the rules, the claim, approval, cancel (RoomBookings).
+     * Each room carries its own calendar (spaces.google_calendar_id), so
+     * this needs no calendar id of its own. Not cached, like
+     * desk_bookings(): a test that changes a room's approval setting
+     * mid-test gets it on the next call.
+     */
+    protected function room_bookings(): RoomBookings
+    {
+        return new RoomBookings($this->core, $this->calendar(), $this->inventory());
     }
 
     /** Guests (users_external rows): found or made by name and email. */
@@ -718,40 +755,8 @@ class Spaces extends Modules implements ModulesInterface
         ];
 
         if ($has_desks) {
-            $usr = new User($this->core, $this->get, $this->post, $this->session);
-
             $temp['desk_form'] = $this->initial_week();
-            //null, not 0: select_drop() asks isset($required), so a 0 still drew
-            //"Staff member *" — and the field is optional when booking for a guest.
-            $temp['userdrop'] = $usr->user_drop(
-                $this->session['user']['user_id'] ?? null,
-                'Staff member',
-                'user_id',
-                null,
-                select_id: 'useridd',
-                alternate_no_select_label: 'Choose a staff member'
-            );
-            $temp['user_other_email'] = $this->text_type_ahead_autocomplete(
-                'Guest email',
-                'user_other_email',
-                null,
-                'user_other_email',
-                'email',
-                extra_attributes: ['placeholder' => 'Start typing to find a guest'],
-                useclass_to_get_array: 'estuaries\\UsersExternal',
-                usemethod_to_get_array: 'ajax_get_user_by_email'
-            );
-            $temp['user_other_name'] = $this->text(
-                'Guest name',
-                'user_other_name',
-                null,
-                'user_other_name',
-                extra_attributes: ['placeholder' => 'First and last name', 'autocomplete' => 'off']
-            );
-
-            $me = $this->access()->me();
-            $temp['me_id']   = $me;
-            $temp['me_name'] = htmlspecialchars($this->person_name($me), ENT_QUOTES);
+            $temp += $this->booking_for_vars();
             $temp['upcoming'] = $this->upcoming_strip($this->default_to_me([]));
             //The key's "Floor plan is under the table" link, only when there
             //is one: with no picture the table draws no plan for #map to reach.

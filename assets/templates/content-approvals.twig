@@ -1,0 +1,14 @@
+{#
+  Rooms waiting for approval (1.0.0, adapted from Checkout's own
+  content-approvals.twig): a search box OUTSIDE the target div, the table
+  (approvals-table.twig) inside it, both built by approvals_table()
+  (root CLAUDE.md, "Any list of rows gets live search, sortable headers and
+  a pager").
+#}
+<div class="es_sp_page es_sp_admin_page">
+    <a class="es_sp_backlink" href="{{ links.index }}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Spaces</a>
+    <h2 class="es_sp_title"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i> Approvals</h2>
+    <p class="es_sp_intro">Room bookings waiting for an approver.</p>
+    {{ search_box|raw }}
+    <div id="{{ target_id }}">{{ table_html|raw }}</div>
+</div>

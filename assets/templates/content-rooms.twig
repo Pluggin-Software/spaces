@@ -1,0 +1,80 @@
+{#
+  The Rooms screen (1.0.0): a window (date, from, to, "Ends on another day"
+  for a second date), the "Booking for" picker — the same ids and classes as
+  the desk page's own (Concerns\Desks::booking_for_vars()), so BookingFor
+  (javascript.js) binds here unchanged — and the rooms for that window below
+  it (rooms-picks.twig, redrawn by rooms.js). `data-preselect` is the room
+  named by `?space=`, cast and checked server-side; rooms.js highlights it
+  once the first picks render.
+
+  Autoescaped (the module's config.php): userdrop/user_other_email/
+  user_other_name/me_name are Forms output, already escaped where it builds
+  values, and print |raw.
+#}
+<div class="es_sp_page">
+{% if is_admin or is_approver %}
+    <div class="es_sp_admin">
+        {% if is_admin %}<a href="{{ links.manage }}" class="btn btn-warning"><i class="fa-solid fa-gear" aria-hidden="true"></i> Manage</a>{% endif %}
+        <a href="{{ links.approvals }}" class="btn btn-warning"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i> Approvals</a>
+    </div>
+{% endif %}
+<h2 class="es_sp_title"><i class="fa-solid fa-door-open" aria-hidden="true"></i> Rooms</h2>
+<p class="es_sp_intro">Pick a date and time, then book a free room. A room marked "Needs approval" holds the room until an approver says yes.</p>
+
+<div id="es_sp_room_live" class="es_sp_sr" role="status" aria-live="polite" aria-atomic="true"></div>
+
+<div class="es_sp_top">
+    <section class="es_sp_for" aria-labelledby="es_sp_for_label" data-me-id="{{ me_id }}" data-me-name="{{ me_name|raw }}">
+        <p class="es_sp_for_line">
+            <span id="es_sp_for_label">Booking for</span>
+            <strong id="es_sp_for_name">{{ me_name|raw }}</strong>
+            <span id="es_sp_for_kind"></span>
+            <button type="button" class="es_sp_for_btn es_sp_for_change" aria-expanded="false" aria-controls="es_sp_for_panel">Change<span class="es_sp_sr"> who this booking is for</span></button>
+            <button type="button" class="es_sp_for_btn es_sp_for_me" hidden>Back to me</button>
+        </p>
+        <div id="es_sp_for_panel" class="es_sp_for_panel" hidden>
+            <fieldset class="es_sp_who">
+                <legend>Who is this booking for?</legend>
+                {{ userdrop|raw }}
+                <p class="es_sp_or">or a guest:</p>
+                {{ user_other_email|raw }}
+                {{ user_other_name|raw }}
+            </fieldset>
+            <button type="button" class="es_sp_for_btn es_sp_for_done">Done</button>
+        </div>
+    </section>
+</div>
+
+<form id="es_sp_room_form" class="es_sp_room_form" method="post" novalidate data-preselect="{{ preselect }}">
+    {{ csrf_field }}
+    <div class="es_sp_room_window">
+        <label for="es_sp_room_date">Date
+            <input type="date" id="es_sp_room_date" name="date_from" value="{{ date }}" required>
+        </label>
+        <label for="es_sp_room_from">From
+            <select id="es_sp_room_from" name="time_from" class="form form-select">
+                {% for value, label in time_options %}<option value="{{ value }}"{% if value == time_from %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+        </label>
+        <label for="es_sp_room_to">To
+            <select id="es_sp_room_to" name="time_to" class="form form-select">
+                {% for value, label in time_options %}<option value="{{ value }}"{% if value == time_to %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+        </label>
+    </div>
+    <p>
+        <button type="button" class="es_sp_room_another_day" aria-expanded="false" aria-controls="es_sp_room_date_to_wrap">Ends on another day</button>
+    </p>
+    <div id="es_sp_room_date_to_wrap" class="es_sp_room_date_to_wrap" hidden>
+        <label for="es_sp_room_date_to">Ends on
+            <input type="date" id="es_sp_room_date_to" name="date_to" value="{{ date }}">
+        </label>
+    </div>
+    <label for="es_sp_room_reason" class="es_sp_room_reason_label">Reason <span class="es_sp_muted">(optional)</span>
+        <input type="text" id="es_sp_room_reason" name="reason" maxlength="255">
+    </label>
+    <input type="hidden" name="spaces_id" id="es_sp_room_spaces_id" value="">
+</form>
+
+<div id="es_sp_room_picks">{{ picks_html|raw }}</div>
+</div>

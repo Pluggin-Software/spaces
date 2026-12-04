@@ -311,6 +311,29 @@ final class FloorPlanRenderTest extends TestCase
         );
     }
 
+    /**
+     * The plan's own description says "Desk AND ROOM locations" once a room
+     * exists on it, so a screen reader is not sent to a text version that
+     * never mentions what it just heard was there; desks only keeps the
+     * older, shorter wording. javascript.js's planSync() rewrites this same
+     * line from the table's own data-has-rooms, which week_table() also
+     * carries either way (Task 10, carried from Task 8's review).
+     */
+    public function testTheDescriptionNamesRoomsOnlyWhenOneExists(): void
+    {
+        $this->withImage();
+
+        $out = $this->week();
+        $this->assertStringContainsString('Desk locations are listed below the plan.</desc>', $out);
+        $this->assertStringNotContainsString('Desk and room locations', $out);
+        $this->assertStringContainsString('data-has-rooms="0"', $out);
+
+        $this->room('Board Room');
+        $out = $this->week();
+        $this->assertStringContainsString('Desk and room locations are listed below the plan.</desc>', $out);
+        $this->assertStringContainsString('data-has-rooms="1"', $out);
+    }
+
     /** The editor's two templates carry rooms too, marked data-kind="room", in rank order after the desks. */
     public function testAnAdminsTemplatesCarryRoomsMarkedAsRooms(): void
     {

@@ -1,0 +1,53 @@
+{#
+  To the person: booked, approved, or not approved (1.0.0, adapted from
+  Checkout's email-receipt.twig, "vehicle or room" narrowed to "room").
+
+  A BODY, not a document: send_mail() sends it through
+  Mailer::sendamail2(), which wraps it in the site theme's email shell.
+  Inline styles, because mail clients strip stylesheets.
+
+  Autoescaped (the module's config.php); the |e kept from when it was not.
+#}
+{% set band = template == 'denied'
+    ? {'bg': '#FBEDEB', 'line': '#E9C3BD', 'ink': '#7E2A20', 'head': 'Not approved'}
+    : (template == 'approved'
+        ? {'bg': '#E2F3E7', 'line': '#CDE8D6', 'ink': '#1F5B33', 'head': 'Approved'}
+        : {'bg': '#E2F3E7', 'line': '#CDE8D6', 'ink': '#1F5B33', 'head': 'Booked'}) %}
+<div style="font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 15px; line-height: 1.55; color: #12313B;">
+    <p style="margin: 0 0 6px; font-size: 13px; color: #4A626A;">Spaces</p>
+    <div style="background: {{ band.bg }}; border: 1px solid {{ band.line }}; border-radius: 10px; padding: 14px 16px; margin: 0 0 18px;">
+        <p style="margin: 0; font-size: 18px; font-weight: 700; color: {{ band.ink }};">{{ band.head }}: {{ title|e }}</p>
+        <p style="margin: 4px 0 0; color: {{ band.ink }};">
+            {% if template == 'denied' %}
+                An approver could not confirm this booking, so it is off the calendar.
+            {% elseif template == 'approved' %}
+                An approver confirmed it. It is in the room's calendar.
+            {% else %}
+                It is in the room's calendar.
+            {% endif %}
+        </p>
+    </div>
+
+    {% if template == 'denied' and deny_reason %}
+        <p style="margin: 0 0 6px; font-weight: 700;">Why</p>
+        <p style="margin: 0 0 18px; padding: 10px 14px; border-left: 3px solid #E9C3BD; background: #FFFFFF;">{{ deny_reason|e|nl2br }}</p>
+    {% endif %}
+
+    <table role="presentation" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; margin: 0 0 20px; font-size: 14px;">
+        <tr><td style="padding: 8px 12px 8px 0; color: #4A626A; width: 90px; border-bottom: 1px solid #EAF1F3; vertical-align: top;">Room</td><td style="padding: 8px 0; border-bottom: 1px solid #EAF1F3;">{{ title|e }}</td></tr>
+        <tr><td style="padding: 8px 12px 8px 0; color: #4A626A; border-bottom: 1px solid #EAF1F3; vertical-align: top;">When</td><td style="padding: 8px 0; border-bottom: 1px solid #EAF1F3;">{{ when|e }}</td></tr>
+        <tr><td style="padding: 8px 12px 8px 0; color: #4A626A; border-bottom: 1px solid #EAF1F3; vertical-align: top;">For</td><td style="padding: 8px 0; border-bottom: 1px solid #EAF1F3;">{{ for_name|e }}</td></tr>
+        {% if reason %}<tr><td style="padding: 8px 12px 8px 0; color: #4A626A; vertical-align: top;">Reason</td><td style="padding: 8px 0;">{{ reason|e }}</td></tr>{% endif %}
+    </table>
+
+    <p style="margin: 0 0 8px;">
+        {% if template == 'denied' and link %}
+            <a href="{{ link|e }}" style="display: inline-block; padding: 10px 18px; background: #105460; color: #FFFFFF; text-decoration: none; border-radius: 8px; font-weight: 600;">Book another room</a>
+        {% else %}
+            <a href="{{ home|e }}" style="display: inline-block; padding: 10px 18px; background: #105460; color: #FFFFFF; text-decoration: none; border-radius: 8px; font-weight: 600;">See your bookings</a>
+        {% endif %}
+    </p>
+    {% if template != 'denied' %}
+        <p style="margin: 14px 0 0; font-size: 13px; color: #4A626A;">Need to cancel? Open your bookings and cancel it, so the room frees up for someone else.</p>
+    {% endif %}
+</div>

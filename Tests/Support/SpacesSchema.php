@@ -163,10 +163,17 @@ final class SpacesSchema
                 user_email TEXT NOT NULL DEFAULT \'\'
             )',
 
-            // Mirrors web/core/assets/install/user_registry.sql: just the
-            // account-state columns Spaces reads.
+            // Mirrors web/core/assets/install/user_registry.sql: the
+            // account-state columns Spaces reads directly, plus username
+            // and user_email — estuaries\User::get_users()/
+            // get_users_by_roles() (built on UserRegistry's own queries)
+            // read both unconditionally, reached through
+            // Concerns\Rooms::request_approval() and
+            // Concerns\Desks::booking_for_vars()'s user_drop() (Task 10).
             'CREATE TABLE user_registry (
                 user_id INTEGER PRIMARY KEY,
+                username TEXT NOT NULL DEFAULT \'\',
+                user_email TEXT NOT NULL DEFAULT \'\',
                 active INTEGER NOT NULL DEFAULT 1,
                 deleted INTEGER NOT NULL DEFAULT 0
             )',

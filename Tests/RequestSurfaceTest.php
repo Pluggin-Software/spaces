@@ -41,6 +41,8 @@ final class RequestSurfaceTest extends TestCase
                 'generate_standard_holidays', 'save_settings', 'add_desk_booking', 'week_navigator', 'get_week_ajax',
                 'offsite_panel', 'save_offsite', 'remove_offsite',
                 'ajax_plan_upload', 'ajax_plan_save', 'ajax_plan_discard',
+                'ajax_room_picks', 'submit_room_booking', 'cancel_booking',
+                'ajax_approvals_table', 'approval_approve', 'approval_deny',
             ],
             Spaces::REQUEST_METHODS
         );

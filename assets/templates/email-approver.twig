@@ -1,0 +1,28 @@
+{#
+  To the approvers: a room booking is waiting (1.0.0, adapted from
+  Checkout's email-approver.twig, "vehicle or room" narrowed to "room").
+
+  A BODY, not a document: send_to_roles() sends it through
+  Mailer::sendmailtoroles(), which wraps it in the site theme's email shell.
+  Inline styles, because mail clients strip stylesheets.
+
+  Autoescaped (the module's config.php); the |e kept from when it was not.
+#}
+<div style="font-family: 'Open Sans', Helvetica, Arial, sans-serif; font-size: 15px; line-height: 1.55; color: #12313B;">
+    <p style="margin: 0 0 6px; font-size: 13px; color: #4A626A;">Spaces</p>
+    <div style="background: #FFF6E5; border: 1px solid #E8CF9C; border-radius: 10px; padding: 14px 16px; margin: 0 0 18px;">
+        <p style="margin: 0; font-size: 18px; font-weight: 700; color: #5A3E00;">Needs approval: {{ title|e }}</p>
+        <p style="margin: 4px 0 0; color: #5A3E00;">It is not confirmed until an approver says yes. It holds the room on the calendar until then.</p>
+    </div>
+
+    <table role="presentation" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: collapse; margin: 0 0 20px; font-size: 14px;">
+        <tr><td style="padding: 8px 12px 8px 0; color: #4A626A; width: 90px; border-bottom: 1px solid #EAF1F3; vertical-align: top;">Room</td><td style="padding: 8px 0; border-bottom: 1px solid #EAF1F3;">{{ title|e }}</td></tr>
+        <tr><td style="padding: 8px 12px 8px 0; color: #4A626A; border-bottom: 1px solid #EAF1F3; vertical-align: top;">When</td><td style="padding: 8px 0; border-bottom: 1px solid #EAF1F3;">{{ when|e }}</td></tr>
+        <tr><td style="padding: 8px 12px 8px 0; color: #4A626A; border-bottom: 1px solid #EAF1F3; vertical-align: top;">For</td><td style="padding: 8px 0; border-bottom: 1px solid #EAF1F3;">{{ for_name|e }}</td></tr>
+        {% if reason %}<tr><td style="padding: 8px 12px 8px 0; color: #4A626A; vertical-align: top;">Reason</td><td style="padding: 8px 0;">{{ reason|e }}</td></tr>{% endif %}
+    </table>
+
+    <p style="margin: 0;">
+        <a href="{{ link|e }}" style="display: inline-block; padding: 10px 18px; background: #105460; color: #FFFFFF; text-decoration: none; border-radius: 8px; font-weight: 600;">Approve or deny</a>
+    </p>
+</div>

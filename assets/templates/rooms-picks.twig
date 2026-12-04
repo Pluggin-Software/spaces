@@ -1,0 +1,37 @@
+{#
+  The rooms for the posted window (1.0.0, following Checkout's own
+  content-picks.twig): free ones with a Book button ("Needs approval"
+  alongside when the room's setting asks for it), booked ones greyed with
+  when they free up. Every room also lists that day's bookings as text
+  underneath, so a busy room still says what is free around it.
+
+  Autoescaped (the module's config.php): every value here is plain text,
+  built by room_picks_html()/room_day_line() (Concerns\Rooms), and prints
+  bare.
+#}
+{% if not readable %}
+    <p class="es_sp_empty">Those times could not be read. Pick them again above.</p>
+{% elseif not rooms %}
+    <p class="es_sp_empty">There is no room to book.</p>
+{% else %}
+<ul class="es_sp_room_picks_list">
+    {% for r in rooms %}
+    <li class="es_sp_room_pick{% if not r.free %} is-off{% endif %}" data-spaces-id="{{ r.spaces_id }}">
+        <div class="es_sp_room_pick_head">
+            <span class="es_sp_room_pick_name">{{ r.name }}</span>
+            {% if r.needs_approval %}<span class="es_sp_chip es_sp_chip_approval">Needs approval</span>{% endif %}
+            {% if r.free %}
+                <button type="button" class="btn btn-primary es_sp_room_book" data-spaces-id="{{ r.spaces_id }}">Book</button>
+            {% else %}
+                <span class="es_sp_room_busy">{{ r.busy_until }}</span>
+            {% endif %}
+        </div>
+        {% if r.day_lines %}
+        <ul class="es_sp_room_day_lines">
+            {% for line in r.day_lines %}<li>{{ line }}</li>{% endfor %}
+        </ul>
+        {% endif %}
+    </li>
+    {% endfor %}
+</ul>
+{% endif %}

@@ -1,0 +1,52 @@
+{#
+  The pending-approval list itself (1.0.0, adapted from Checkout's
+  content-approvals.twig): built by approvals_table() for the page, the
+  ajax refresh, and Approve/Deny's own answer alike. ListView's sortable
+  headers and pager wrap the rows.
+
+  Autoescaped (the module's config.php); the |e kept from when it was not —
+  the room's name, the person's name, the reason and the deny reason are
+  typed by people and reach the approver, so every one carries |e.
+#}
+{{ list.count|raw }}
+{% if rows %}
+<table class="es_sp_approvals_table">
+    <thead>
+        <tr>
+            {% for key, th in list.th %}{{ th|raw }}{% endfor %}
+            <th scope="col">For</th>
+            <th scope="col">Clashes</th>
+            <th scope="col">Actions</th>
+        </tr>
+    </thead>
+    <tbody>
+    {% for r in rows %}
+        <tr>
+            <td>{{ r.when|e }}</td>
+            <td>{{ r.room|e }}{% if r.booked_by %}<br><span class="es_sp_muted">booked by {{ r.booked_by|e }}</span>{% endif %}</td>
+            <td>{{ r.for_label|e }}{% if r.reason %}<br><span class="es_sp_muted">{{ r.reason|e }}</span>{% endif %}</td>
+            <td>{% if r.clashes %}<strong class="es_sp_clash">Clashes with {{ r.clashes }} other booking{{ r.clashes > 1 ? 's' : '' }}</strong>{% else %}No clashes{% endif %}</td>
+            <td class="es_sp_approval_actions">
+                <button type="button" class="btn btn-primary html_element_post onclick" data-targetdiv="{{ targetdiv|e('html_attr') }}" data-useclass="{{ useclass|e('html_attr') }}" data-usemethod="approval_approve" data-spaces_bookings_id="{{ r.spaces_bookings_id|e('html_attr') }}"><i class="fa-solid fa-check" aria-hidden="true"></i> Approve</button>
+                <details class="es_sp_deny">
+                    <summary class="btn btn-outline-secondary">Deny…</summary>
+                    <form action="{{ url|e('html_attr') }}" class="ajax_form es_sp_deny_form" data-targetdiv="{{ target|e('html_attr') }}">
+                        {{ csrf_field }}
+                        <input type="hidden" name="useclass" value="{{ useclass|e('html_attr') }}">
+                        <input type="hidden" name="usemethod" value="approval_deny">
+                        <input type="hidden" name="action" value="ajax">
+                        <input type="hidden" name="spaces_bookings_id" value="{{ r.spaces_bookings_id|e('html_attr') }}">
+                        <label for="es_sp_deny_reason_{{ r.spaces_bookings_id|e('html_attr') }}">Why not? <span class="es_sp_muted">(goes in the email)</span></label>
+                        <textarea class="form-control" id="es_sp_deny_reason_{{ r.spaces_bookings_id|e('html_attr') }}" name="deny_reason" rows="3" required></textarea>
+                        <button type="submit" class="btn btn-danger">Deny the request</button>
+                    </form>
+                </details>
+            </td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+{{ list.pager|raw }}
+{% else %}
+    <p class="es_sp_empty">Nothing is waiting for approval.</p>
+{% endif %}
