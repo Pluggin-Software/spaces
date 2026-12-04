@@ -45,7 +45,7 @@ final class RequestSurfaceTest extends TestCase
                 'ajax_approvals_table', 'approval_approve', 'approval_deny',
                 'ajax_mine_table', 'widget',
                 'ajax_reports_people', 'ajax_reports_days', 'ajax_reports_rooms',
-                'submit_import',
+                'submit_import', 'submit_switch', 'submit_rollback',
             ],
             Spaces::REQUEST_METHODS
         );

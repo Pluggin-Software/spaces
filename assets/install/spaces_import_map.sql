@@ -2,10 +2,11 @@
 -- a rollback can undo exactly that. `source` is VARCHAR rather than an
 -- ENUM: the importer uses 'desk', 'desk_booking', 'room', 'room_booking',
 -- 'offsite', 'holiday' (Importer::SOURCES) for the rows it copies in, plus
--- 'role_grant' for each role it grants, and Switchover records its own
--- steps under the same table ('page', 'redirect', 'placement', 'nav',
--- 'ql_hidden', 'ql_site', 'ql_mine') so one rollback can read both halves
--- of what happened.
+-- 'role_grant' for each Admin/Approver role it grants, and Switchover
+-- records its own steps under the same table ('page', 'redirect',
+-- 'placement', 'nav', 'nav_off', 'ql_hidden', 'ql_site', 'ql_mine',
+-- 'module', 'role_grant_switch' for the [Spaces] User grants made at
+-- Switch) so one rollback can read both halves of what happened.
 create table spaces_import_map
 (
     spaces_import_map_id int auto_increment

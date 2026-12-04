@@ -3,27 +3,27 @@ declare(strict_types=0);
 
 namespace estuaries_modules\Spaces\Concerns;
 
+use estuaries\Authentication;
+use estuaries\Settings;
 use estuaries\Templater;
 use estuaries_modules\Spaces\Importer;
+use estuaries_modules\Spaces\Switchover;
 
 /**
- * The "Bring in desks and rooms" screen: a form naming which asset type
- * holds the conference rooms (or none) and the calendar those rooms share,
- * and its submit (Importer::run()). rout_import()/submit_import() check
- * only Importer::sources_present() for now — NEITHER checks spaces_live()
- * yet (Fix round 2, finding N6: an earlier draft of this comment said they
- * did). It is the admin-bar link (Concerns\Desks's tools_html()) that is
- * gated on !spaces_live() today. Task 15 must add spaces_live() refusals
- * here too, once Switchover exists to give way to its own rollback panel.
+ * The "Bring in desks and rooms" screen (rout_import()/submit_import(),
+ * Importer::run()), and, once Spaces is live (Switchover::live()), the same
+ * screen showing the Switch's own rollback panel instead (submit_switch(),
+ * submit_rollback()).
  *
- * The result of a run — summary(), any problems, and the note to check
- * things side by side — comes back as the page's own success message
- * (Core::post_save_action(), the same way the Holidays screen's standard-
- * holiday generator reports back), never rendered inside content-import
- * .twig itself. A Switch button belongs there too, once Switchover (Task
- * 15) exists to answer it; SafeHtml::message()'s allowlist drops a
- * <button>/<form> anyway, so it could not go in the message itself — Task
- * 15 adds it to this screen's own form.
+ * Before the Switch, rout_import() also hands the template the Switch
+ * button's own blockers (Switchover::blockers()) — SafeHtml::message()'s
+ * allowlist drops a <button>/<form>, so neither it nor the rollback panel
+ * can go through submit_import()'s own success-message report, and both
+ * live in content-import.twig itself. The result of a Switch or a rollback
+ * is handed back the same way: stashed in the session as a one-time flash
+ * (takeSwitchFlash()), since it too is a steps list (and, for a rollback,
+ * the made_since table) that a stripped message banner cannot carry, and
+ * read back on the redirect this method's own post_save_action() sends to.
  *
  * Part of the Spaces class, split out by topic; runs as Spaces, with all of
  * its properties and methods — core, db, session, links, is_admin,
@@ -35,7 +35,9 @@ trait Import
      * Admin only, same shape as rout_settings(): not signed in gets the
      * login form, returning here afterwards; signed in with no admin role
      * gets a plain line rather than a redirect that leaves them wondering
-     * where the page went.
+     * where the page went. Once Spaces is live, this shows the rollback
+     * panel instead of the import form — the importer has no business
+     * running again after the Switch.
      */
     public function rout_import($get = [], $post = []): string
     {
@@ -49,18 +51,42 @@ trait Import
             return '<div class="es_sp_page"><p>Bringing in desks and rooms is for Spaces admins.</p></div>';
         }
 
+        $flash = $this->takeSwitchFlash();
+
+        if ($this->spaces_live()) {
+            $switched_at = Settings::get($this->core, Switchover::SWITCHED_AT);
+
+            if ($switched_at === null) {
+                //live with nothing ever switched: a fresh site with nothing
+                //on it for Spaces to have moved from.
+                return '<div class="es_sp_page es_sp_admin_page"><p>There is nothing on this site for Spaces to bring in.</p></div>';
+            }
+
+            return Templater::fill_template($this->module_path . '/assets/templates/content-import.twig', null, [
+                'index_href'  => $this->links['index'] ?? '',
+                'mode'        => 'rollback',
+                'action'      => $this->links['import'] ?? '',
+                'switched_at' => $switched_at,
+                'flash'       => $flash,
+            ]);
+        }
+
         if (!Importer::sources_present($this->core)) {
             return '<div class="es_sp_page es_sp_admin_page"><p>There is nothing on this site for Spaces to bring in.</p></div>';
         }
 
         $importer = new Importer($this->core);
+        $switchover = new Switchover($this->core, $importer);
 
         return Templater::fill_template($this->module_path . '/assets/templates/content-import.twig', null, [
             'index_href'       => $this->links['index'] ?? '',
+            'mode'             => 'import',
             'action'           => $this->links['import'] ?? '',
             'room_types'       => $importer->room_types(),
             'default_type'     => $importer->default_room_type(),
             'default_calendar' => $importer->default_room_calendar(),
+            'blockers'         => $switchover->blockers(),
+            'flash'            => $flash,
         ]);
     }
 
@@ -69,12 +95,19 @@ trait Import
      * this straight from the request, never through rout_import()'s own
      * gate). A blank room_type_id means "this site books no rooms here"
      * (Importer::run()'s own null, which skips rooms and room bookings
-     * entirely); a non-blank one is cast to int.
+     * entirely); a non-blank one is cast to int. Refuses once Spaces is
+     * live — the importer has no business running again after the Switch.
      */
     public function submit_import($get = [], $post = []): bool
     {
         if (!$this->is_admin) {
             $this->core->post_save_action(null, 'Bringing in desks and rooms is for Spaces admins.', $this->links['index'] ?? '/');
+
+            return false;
+        }
+
+        if ($this->spaces_live()) {
+            $this->core->post_save_action(null, 'Spaces already has its own bookings here; there is nothing left to bring in.', $this->links['import'] ?? '/');
 
             return false;
         }
@@ -118,5 +151,75 @@ trait Import
         $this->core->post_save_action($report, null, $this->links['import'] ?? '/');
 
         return true;
+    }
+
+    /**
+     * The Switch itself. Super Users and Admins only ([1, 2] — never
+     * [Spaces] Admin: this changes pages, redirects and another module's
+     * switch, the same gate Modules Admin uses). The steps list (and any
+     * failure message) is handed back as a one-time session flash,
+     * read by rout_import() on the redirect this sends to — a stripped
+     * SafeHtml::message() banner cannot carry a steps list.
+     */
+    public function submit_switch($get = [], $post = []): bool
+    {
+        if (!Authentication::is_allowed($this->session['user_roles'] ?? [], [1, 2])) {
+            $this->core->post_save_action(null, 'Switching Spaces live is for Super Users and Admins.', $this->links['import'] ?? '/');
+
+            return false;
+        }
+
+        $importer   = new Importer($this->core);
+        $switchover = new Switchover($this->core, $importer);
+        $actor      = (int) ($this->session['user']['user_id'] ?? 0);
+
+        $result = $switchover->switch($actor);
+
+        $this->core->session['spaces_switch_flash'] = ['kind' => 'switch', 'result' => $result];
+        $this->core->post_save_action(null, null, $this->links['import'] ?? '/');
+
+        return (bool) ($result['ok'] ?? false);
+    }
+
+    /**
+     * Rolling the Switch back. Super Users and Admins only, same gate as
+     * submit_switch().
+     */
+    public function submit_rollback($get = [], $post = []): bool
+    {
+        if (!Authentication::is_allowed($this->session['user_roles'] ?? [], [1, 2])) {
+            $this->core->post_save_action(null, 'Rolling Spaces back is for Super Users and Admins.', $this->links['import'] ?? '/');
+
+            return false;
+        }
+
+        $importer   = new Importer($this->core);
+        $switchover = new Switchover($this->core, $importer);
+        $actor      = (int) ($this->session['user']['user_id'] ?? 0);
+
+        $result = $switchover->rollback($actor);
+
+        $this->core->session['spaces_switch_flash'] = ['kind' => 'rollback', 'result' => $result];
+        $this->core->post_save_action(null, null, $this->links['import'] ?? '/');
+
+        return (bool) ($result['ok'] ?? false);
+    }
+
+    /**
+     * The one-time flash submit_switch()/submit_rollback() leave in the
+     * session for the redirect they send to — $this->session is a
+     * snapshot taken when this request's Spaces object was built (root
+     * CLAUDE.md, "A module's session is core's session"), so both the
+     * write and this read go through $this->core->session, which IS the
+     * live $_SESSION (Core::$session is bound to it by reference).
+     *
+     * @return ?array{kind: 'switch'|'rollback', result: array}
+     */
+    private function takeSwitchFlash(): ?array
+    {
+        $flash = $this->core->session['spaces_switch_flash'] ?? null;
+        unset($this->core->session['spaces_switch_flash']);
+
+        return $flash;
     }
 }

@@ -11,6 +11,7 @@ use estuaries_modules\Spaces\Holidays;
 use estuaries_modules\Spaces\Inventory;
 use estuaries_modules\Spaces\RoomBookings;
 use estuaries_modules\Spaces\Spaces;
+use estuaries_modules\Spaces\Switchover;
 use ReflectionClass;
 use ReflectionProperty;
 use Tests\Support\Paths;
@@ -65,6 +66,13 @@ trait SpacesHarness
             self::removeScratch($this->scratch);
         }
         Settings::forget();
+        // Switchover::live()'s own per-request cache (held in a static,
+        // since a real request has no other place to hold it) would
+        // otherwise leak its FIRST answer across every later test in this
+        // same PHPUnit process — there is no request boundary between
+        // tests to clear it on its own.
+        Switchover::forget();
+        Switchover::$live_override = null;
 
         $this->db = new SqliteDB();
         SpacesSchema::create($this->db);
@@ -207,6 +215,8 @@ trait SpacesHarness
         $this->saved_session = null;
 
         Settings::forget();
+        Switchover::forget();
+        Switchover::$live_override = null;
         $this->forgetModuleSwitches();
 
         if (isset($this->scratch) && is_dir($this->scratch)) {
@@ -522,6 +532,56 @@ trait SpacesHarness
     protected function rows(string $sql, array $p = []): array
     {
         return $this->db->select($sql, $p) ?: [];
+    }
+
+    /**
+     * A core_pages row for $module_id (Switchover's tests: the Desk
+     * Reservations, Spaces and Checkout pages a Switch moves between).
+     * Returns the new core_pages_id.
+     */
+    protected function page(string $url, string $module_id, string $roles = '', int $parent = 0, int $order = 0, bool $published = true): int
+    {
+        return (int) $this->db->insert(
+            'INSERT INTO core_pages
+                (core_sites_id, user_id, page_title, content, roles, page_url, parent_id, page_order, date_created, date_modified, is_published, module_id, deleted)
+             VALUES
+                (1, 28, :title, :content, :roles, :url, :parent, :order, :now, :now, :published, :module, 0)',
+            [
+                'title'     => $module_id,
+                'content'   => '',
+                'roles'     => $roles,
+                'url'       => $url,
+                'parent'    => $parent,
+                'order'     => $order,
+                'now'       => date('Y-m-d H:i:s'),
+                'published' => $published ? 1 : 0,
+                'module'    => $module_id,
+            ],
+            true
+        );
+    }
+
+    /**
+     * Every row of each table, in primary-key order (every table here
+     * declares an INTEGER PRIMARY KEY AUTOINCREMENT, which SQLite's
+     * implicit rowid already orders by) — Switchover's rollback tests
+     * compare one of these taken before a switch()/rollback() pair against
+     * one taken after.
+     *
+     * @param list<string> $tables
+     * @return array<string, list<array<string,mixed>>>
+     */
+    protected function snapshot(array $tables): array
+    {
+        $out = [];
+        foreach ($tables as $table) {
+            if (!\estuaries\DB::is_identifier($table)) {
+                continue;
+            }
+            $out[$table] = $this->db->select("SELECT * FROM {$table} ORDER BY rowid") ?: [];
+        }
+
+        return $out;
     }
 
     private static function removeScratch(string $dir): void

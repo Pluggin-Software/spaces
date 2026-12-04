@@ -53,11 +53,15 @@ class Importer
 {
     /**
      * run()'s own keys, for $added/$total and for mapped()'s $source — not
-     * the vocabulary Switchover (Task 15) will add to the same table
-     * ('page', 'redirect', 'placement', 'nav', 'ql_hidden', 'ql_site',
-     * 'ql_mine') for its own rollback bookkeeping, and not 'role_grant'
-     * (grantOne()'s own source: a role grant is reported separately, as
-     * the result's 'roles' count, never folded into $added/$total).
+     * the vocabulary Switchover (Task 15) adds to the same table ('page',
+     * 'redirect', 'placement', 'nav', 'nav_off', 'ql_hidden', 'ql_site',
+     * 'ql_mine', 'module', 'role_grant_switch') for its own rollback
+     * bookkeeping, and not 'role_grant' (grantOne()'s own default source: a
+     * role grant is reported separately, as the result's 'roles' count,
+     * never folded into $added/$total). Switchover reuses grantOne() itself
+     * for the [Spaces] User grants it makes at Switch, passing
+     * 'role_grant_switch' so its own rollback can tell those apart from the
+     * importer's Admin/Approver grants.
      */
     public const SOURCES = ['desk', 'desk_booking', 'room', 'room_booking', 'offsite', 'holiday'];
 
@@ -987,21 +991,25 @@ class Importer
     /**
      * Grants $role_id to $user_id unless already held — user_roles_lu is
      * unique; check before inserting — and records the grant in
-     * spaces_import_map (source 'role_grant', old_id the new user_roles_lu
-     * row's own id, new_id the role id, adopted 0) in the SAME transaction
-     * as the grant itself (Fix round 1 finding I3: Switchover's rollback
-     * needs this to undo exactly what the importer granted). Counts only
-     * when the grant's own insert AND its map row AND the commit all
-     * succeeded (Fix round 2 finding N1: the map insert and the commit were
-     * both unchecked) — any failure rolls the whole grant back, so a user
-     * never ends up holding a role with no map row to undo it by.
+     * spaces_import_map (source $source, defaulting to 'role_grant'; old_id
+     * the new user_roles_lu row's own id, new_id the role id, adopted 0) in
+     * the SAME transaction as the grant itself (Fix round 1 finding I3:
+     * Switchover's rollback needs this to undo exactly what the importer
+     * granted). Switchover (Task 15) reuses this with $source
+     * 'role_grant_switch' for the [Spaces] User grants it makes at Switch,
+     * so its own rollback can tell those apart from the importer's own
+     * Admin/Approver grants and undo only its own. Counts only when the
+     * grant's own insert AND its map row AND the commit all succeeded (Fix
+     * round 2 finding N1: the map insert and the commit were both
+     * unchecked) — any failure rolls the whole grant back, so a user never
+     * ends up holding a role with no map row to undo it by.
      * begin_transaction() returning false reports once, same as
      * claimedInsert() (Fix round 2 finding N3), rather than silently
      * granting nothing.
      *
      * @param list<string> $problems
      */
-    private function grantOne(int $user_id, int $role_id, array &$problems): int
+    public function grantOne(int $user_id, int $role_id, array &$problems, string $source = 'role_grant'): int
     {
         if ($user_id <= 0 || $role_id <= 0) {
             return 0;
@@ -1038,7 +1046,7 @@ class Importer
 
         if (!$db->insert(
             'INSERT INTO spaces_import_map (source, old_id, new_id, imported_at, adopted) VALUES (:source, :old_id, :new_id, :at, 0)',
-            ['source' => 'role_grant', 'old_id' => $urlu_id, 'new_id' => $role_id, 'at' => date('Y-m-d H:i:s')]
+            ['source' => $source, 'old_id' => $urlu_id, 'new_id' => $role_id, 'at' => date('Y-m-d H:i:s')]
         ) || !$db->commit()) {
             $db->roll_back();
 
@@ -1048,8 +1056,13 @@ class Importer
         return 1;
     }
 
-    /** A role's id, found by name AND app_owner (root CLAUDE.md, "Roles and identity") — never by a literal id. */
-    private function roleId(string $name, string $owner): int
+    /**
+     * A role's id, found by name AND app_owner (root CLAUDE.md, "Roles and
+     * identity") — never by a literal id. Public so Switchover (Task 15)
+     * can resolve [Spaces] User at Switch time without duplicating this
+     * lookup.
+     */
+    public function roleId(string $name, string $owner): int
     {
         $row = $this->core->db->select(
             'SELECT user_roles_id FROM user_roles WHERE role_name = :name AND app_owner = :owner AND deleted = 0',

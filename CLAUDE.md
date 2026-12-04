@@ -82,10 +82,8 @@ everyone signed in; a site with a Desk Reservations install or Checkout
 rooms opens it to that site's own admins only, until Switchover moves
 everyone over.
 
-**Task 14 built the real import** (`Concerns\Import`'s `rout_import()` /
-`submit_import()`, admin-only, checking only `sources_present()` until Task
-15 — neither checks `spaces_live()` yet; it is the admin-bar link in
-`Concerns\Desks`'s `tools_html()` that is gated on `!spaces_live()`): a
+**The importer** (`Concerns\Import`'s `rout_import()` / `submit_import()`,
+admin-only — both refuse once `spaces_live()` answers true, below): a
 screen picking which asset type holds the conference rooms (or **None**,
 remembered as such rather than re-guessed
 every time — the picker's "Google Calendar for these rooms" field works the
@@ -113,28 +111,76 @@ Approver`, and everyone who could open **any** live Desk Reservations page
 every such page — a page with blank roles, or roles holding `3`, means
 every active account).
 
-**`Spaces::$spaces_live_override`** is the seam Task 14 left for this:
-`spaces_live()`'s real body is `$this->spaces_live_override ?? true`, so a
-test can force the "before the Switch" branch without `Switchover` existing
-yet; it changes nothing about the real (always-true-until-Task-15) answer.
+**`Spaces::$spaces_live_override`** is a test's seam ahead of
+`spaces_live()`'s real body, `Switchover::live($this->core)`.
 
-**Task 15 must build `Switchover`** (`live()`, `switch()`, `rollback()`) and
-wire it to everything Task 14 left waiting:
-- `spaces_live()`'s body becomes `Switchover::live($this->core)` (dropping
-  the `?? true`, or keeping the override for tests — Task 15's call).
-- `rout_import()` and `submit_import()` must refuse once live — today
-  neither checks `spaces_live()` at all, since the importer has no business
-  running again after the Switch.
-- The Switch button belongs on `rout_import()`'s own screen (a second form,
-  since `SafeHtml::message()`'s allowlist drops a `<button>`/`<form>`, so it
-  can never go in `submit_import()`'s own success-message report).
-- `[Spaces] User` grants happen **at Switch**, from `Importer::
-  user_grantees()` — Switch grants and records each one itself (same shape
-  as `Importer::grantOne()`: `source 'role_grant'`, `adopted 0`), never
-  built into the importer's own `run()`.
-- Rollback deletes every `spaces_import_map` row's `new_id` where
-  `adopted = 0`, and every `role_grant` row's `user_roles_lu` grant — an
-  `adopted = 1` row (something that already existed) is never touched.
+**`Switchover`** (`live()`, `blockers()`, `switch()`, `rollback()`) is the
+Switch itself. `live(Core): bool` answers `Settings::get($core,
+Switchover::SWITCHED_AT) !== null` (this site has switched) `||
+!Importer::sources_present($core)` (nothing on this database to move, so a
+fresh site is live without ever switching) — held in a static per request
+(`forget()` clears it; the test harness's `setUpSpaces()`/`tearDownSpaces()`
+both call it, since a long-running PHPUnit process has no request boundary
+of its own to clear it on). `blockers(): list<string>` is each reason
+Switch cannot run yet (Meetings on without its `spaces_booking_id` column,
+Desk Reservations still declaring `desk_lead_days`, no Spaces page, or
+already switched) — empty means it can.
+
+`switch(int $actor)` and `rollback(int $actor)` both check `$actor`'s roles
+straight from `user_roles_lu` for `[1, 2]` (`Authentication::is_allowed()`)
+— never a session, since `Switchover` is handed only a `Core` and an
+`Importer`. The handlers (`Concerns\Import`'s `submit_switch()` /
+`submit_rollback()`) make the same check again against the session before
+ever calling either, as every PostRouter handler must.
+
+`switch()` runs seven steps, each its own transaction where the database
+allows one (`Importer::run()`'s own per-row transactions are never wrapped
+in one of `Switchover`'s own — `DB` cannot nest them): re-run the importer;
+grant `[Spaces] User` to everyone `Importer::user_grantees()` names, via
+`Importer::grantOne()` itself with `$source = 'role_grant_switch'` (reused,
+never duplicated — distinct from the importer's own `'role_grant'` so
+rollback can tell its own grants from the importer's Admin/Approver ones);
+rewrite `meetings`/`meeting_occurrences`' `asset_checkout_id` →
+`spaces_booking_id` and `room_assets_id` → `room_spaces_id` through
+`Importer::mapped()` (old columns never cleared, each rewritten
+independently of the other); move the Spaces page into Desk Reservations'
+place (`PAGE_BEFORE` saves `$P_s`'s own `parent_id`/`page_order`/`roles`
+first) and repoint or retire its menu items; add two 302 redirects (a
+rollback must never be stuck behind a browser's cache of a 301; the cleanup
+release turns them to 301); move the Desk Reservations Dashboard
+placement and the `DeskReservations`/`Checkout` quick-link keys and stored
+URLs to Spaces' own; `Modules::set_enabled($core, 'DeskReservations',
+false)`. Every write that has anything to undo is recorded in
+`spaces_import_map` under its own `source` (`'page'`, `'redirect'`,
+`'placement'`, `'nav'`, `'nav_off'`, `'ql_hidden'`, `'ql_site'`,
+`'ql_mine'`, `'module'`, `'role_grant_switch'` — never the importer's own
+`SOURCES` or `'role_grant'`) **before that step is called done**, so a step
+that fails stops the whole Switch there (rolling back only its own
+transaction) while everything an earlier step already committed — and
+recorded — stays exactly as `rollback()` needs it: reading the map alone
+undoes a Switch that stopped partway exactly as well as a complete one.
+
+**Rollback undoes the Switch only** (steps 6 down to 1, in reverse), never
+the importer's own rows (desks, rooms, bookings, holidays, off-site days)
+or its own `'role_grant'` rows (the Admin/Approver grants) — those stay, so
+a later Switch only brings in what is new rather than starting over, and
+nobody who was already a Desk Reservations admin loses their Spaces role
+by rolling back someone else's premature Switch. It restores Desk
+Reservations' `core_modules` row exactly (deleting it outright if there
+was none before Switch turned it off — not merely setting it back to `1`),
+puts the page and its menu items back from `PAGE_BEFORE` and the `'nav'`/
+`'nav_off'` map rows, sets every `'redirect'` row's `core_redirects.deleted
+= 1` (never removes the row), moves the Dashboard placement and quick
+links back (the `'ql_hidden'`/`'ql_site'`/`'ql_mine'` rows record only
+which row changed; the reverse of the same fixed rewrite dictionary
+supplies the value, since the map's `old_id`/`new_id` are both plain
+ints), and revokes the `'role_grant_switch'` grants. It also reports
+`made_since`: desk and room bookings since `SWITCHED_AT` with no
+`desk_booking`/`room_booking` map row, and meetings whose new
+`spaces_booking_id` has no `asset_checkout_id` — bookings made in Spaces
+itself, after the switch, that are not in Desk Reservations or Checkout
+and so are not undone by rolling back; the screen lists them so they can
+be made again there.
 
 **Switch must refuse to run until Desk Reservations' own `facts`/`badges`
 declarations are gone** (`DeskReservations/config.php`, removed in Task 19,
