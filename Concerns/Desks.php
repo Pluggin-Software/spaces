@@ -445,7 +445,7 @@ trait Desks
             $features[] = ['icon' => 'fa-solid fa-computer-speaker', 'text' => 'desktop computer'];
         }
         if (!empty($desk['can_reserve_whole_office'])) {
-            $features[] = ['icon' => 'fa-solid fa-house-user', 'text' => 'whole office can be booked'];
+            $features[] = ['icon' => 'fa-solid fa-house-user', 'text' => 'whole room can be booked'];
         }
 
         $owner = (int) ($desk['user_id'] ?? 0);

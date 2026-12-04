@@ -283,6 +283,11 @@ class Spaces extends Modules implements ModulesInterface
                         'label' => 'Assigned to (a desk only this person may book)',
                     ],
                 ],
+                'can_reserve_whole_office' => [
+                    'input_prefs' => [
+                        'label' => 'Can reserve whole room (one person may book every desk in this room)',
+                    ],
+                ],
                 'google_calendar_id' => [
                     'input_prefs' => [
                         'label' => 'Google Calendar for this room (blank: no calendar)',
