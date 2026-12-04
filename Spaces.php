@@ -42,6 +42,7 @@ class Spaces extends Modules implements ModulesInterface
     use Concerns\Mine;
     use Concerns\ReportScreens;
     use Concerns\Guide;
+    use Concerns\Import;
 
     /*
      * generate_standard_holidays is the Holidays admin screen's generator
@@ -78,7 +79,11 @@ class Spaces extends Modules implements ModulesInterface
      * keeps anyone but an admin to their own days. rout_reports,
      * rout_reports_csv and rout_reports_pdf are reached by name, through
      * the module handoff, never through PostRouter, so they stay off this
-     * list (as every other rout_ method does).
+     * list (as every other rout_ method does). submit_import
+     * (Concerns\Import, Task 14) checks access()->is_admin() — the
+     * importer never runs for anyone else; rout_import is reached by name
+     * like every other rout_ method, so it stays off this list too, and
+     * makes its own admin check besides.
      * Every later task that adds a handler extends this list and gives it
      * its own sign-in/role check (root CLAUDE.md, "POST handling";
      * global-constraints.md, "The request surface").
@@ -106,6 +111,7 @@ class Spaces extends Modules implements ModulesInterface
         'ajax_reports_people',
         'ajax_reports_days',
         'ajax_reports_rooms',
+        'submit_import',
     ];
 
     /*
@@ -205,6 +211,16 @@ class Spaces extends Modules implements ModulesInterface
 
     /** A test's CoreTasks (Concerns\Rooms), set directly; never set on a real request. */
     public ?\estuaries\CoreTasks $tasks_override = null;
+
+    /**
+     * A test's answer for spaces_live() (Task 14's seam for Task 15, which
+     * replaces that method's body outright with Switchover::live($this
+     * ->core) — this property is what lets a test exercise the "before
+     * the Switch" branches (tools_html()'s import link, rout_index()'s
+     * note) today, without changing spaces_live()'s own real answer,
+     * which stays true until Task 15. Never set on a real page request.
+     */
+    public ?bool $spaces_live_override = null;
 
     /** The week the page is showing, as posted with a click; 0 when it said nothing. */
     private int $answer_week = 0;
@@ -815,14 +831,17 @@ class Spaces extends Modules implements ModulesInterface
 
     /**
      * Whether Spaces is live for this site yet (the Switch). Until Task 15
-     * this always answers true, so rout_index()'s "before the Switch"
-     * branch is unreachable — Task 15 replaces this body with
-     * Switchover::live($this->core) and writes the test that exercises the
-     * false branch (testANonAdminBeforeTheSwitchSeesOnlyTheNote).
+     * this always answers true in real use, so rout_index()'s "before the
+     * Switch" branch is unreachable — Task 15 replaces this body outright
+     * with Switchover::live($this->core) and writes the test that
+     * exercises the false branch (testANonAdminBeforeTheSwitchSeesOnlyThe
+     * Note). $spaces_live_override is Task 14's seam for testing
+     * tools_html()'s import link and rout_import() today, ahead of
+     * Switchover existing; it changes nothing about the real answer.
      */
     private function spaces_live(): bool
     {
-        return true;
+        return $this->spaces_live_override ?? true;
     }
 
     /** JSON as an AJAX handler answers it. Copied from Desk Reservations. */

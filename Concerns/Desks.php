@@ -6,6 +6,7 @@ namespace estuaries_modules\Spaces\Concerns;
 use estuaries\Templater;
 use estuaries\User;
 use estuaries_modules\Spaces\Holidays;
+use estuaries_modules\Spaces\Importer;
 use estuaries_modules\Spaces\OffSite;
 
 /**
@@ -662,7 +663,11 @@ trait Desks
     /**
      * The admin and approver buttons, the same on every tab: Settings and
      * Holidays had been on the Desks screen only and Reports on none, so a
-     * site with no desks could reach neither.
+     * site with no desks could reach neither. The importer's own link
+     * (Task 14) joins them for an admin only, and only while there is
+     * something to import and the Switch has not happened yet — once
+     * Switchover (Task 15) runs, spaces_live() answers true and this link
+     * disappears along with the screen it points at.
      */
     private function tools_html(): string
     {
@@ -679,6 +684,10 @@ trait Desks
         if ($is_admin) {
             $tools[] = ['reports', 'fa-chart-column', 'Reports'];
             $tools[] = ['settings', 'fa-sliders', 'Settings'];
+
+            if (!$this->spaces_live() && Importer::sources_present($this->core)) {
+                $tools[] = ['import', 'fa-file-import', 'Bring in desks and rooms'];
+            }
         }
 
         if (!$tools) {

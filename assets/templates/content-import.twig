@@ -1,0 +1,41 @@
+{# "Bring in desks and rooms" (Concerns\Import::rout_import()): one form,
+   picking which asset type holds the conference rooms (or none) and the
+   calendar those rooms share. The result of a run — the summary, any
+   problems, and the note to check things side by side — comes back as the
+   page's own success message, not printed here (submit_import()'s own doc
+   comment says why). Autoescaped: every value here is plain text. #}
+<div class="es_sp_page es_sp_admin_page es_sp_import">
+    <a class="es_sp_backlink" href="{{ index_href }}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Spaces</a>
+    <h1>Bring in desks and rooms</h1>
+    <p class="es_sp_intro">Copy desks, holidays, off-site days and bookings from Desk Reservations, and rooms and their bookings from Checkout, into Spaces. Nothing here changes or removes anything in those modules, and pressing this again only brings in what is new.</p>
+
+    <div class="es_sp_generator">
+        <form method="post" action="{{ action }}">
+            {{ csrf_field }}
+            <input type="hidden" name="useclass" value="Spaces">
+            <input type="hidden" name="usemethod" value="submit_import">
+
+            <div class="form-group">
+                <label for="es_sp_room_type_id">Which kind of asset holds your conference rooms?</label>
+                <select name="room_type_id" id="es_sp_room_type_id" class="form form-select">
+                    <option value=""{% if default_type is null %} selected="selected"{% endif %}>None &mdash; this site books no rooms here</option>
+                    {% for type in room_types %}
+                        <option value="{{ type.asset_types_id }}"{% if default_type == type.asset_types_id %} selected="selected"{% endif %}>{{ type.title }} ({{ type.rooms }} room{{ type.rooms == 1 ? '' : 's' }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="es_sp_room_calendar">Google Calendar for these rooms</label>
+                <input type="text" class="form-control" id="es_sp_room_calendar" name="room_calendar" maxlength="255" value="{{ default_calendar }}">
+                <p class="es_sp_generator_note">Leave it blank for no calendar. A room keeps whatever event its existing bookings already have &mdash; nothing here creates a new one.</p>
+            </div>
+
+            <button type="submit" class="btn btn-primary">Bring them in</button>
+        </form>
+        <p class="es_sp_generator_note">
+            Nothing is changed or removed in Desk Reservations or Checkout, and a row already brought in is never
+            brought in twice &mdash; pressing this again only adds what is new.
+        </p>
+    </div>
+</div>
