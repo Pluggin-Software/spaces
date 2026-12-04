@@ -8,6 +8,9 @@
   the room's name, the person's name, the reason and the deny reason are
   typed by people and reach the approver, so every one carries |e.
 #}
+{% if message %}
+    <p class="es_sp_message es_sp_message_{{ message_type|e('html_attr') }}" id="es_sp_approval_result" tabindex="-1">{{ message|e }}</p>
+{% endif %}
 {{ list.count|raw }}
 {% if rows %}
 <table class="es_sp_approvals_table">

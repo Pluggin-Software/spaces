@@ -39,7 +39,14 @@ final class ApprovalsTest extends TestCase
         $this->spaces->tasks_override = $tasks = $this->createMock(\estuaries\CoreTasks::class);
         $tasks->method('create_task_token')->willReturn('es_spaces_approve_1_approver');
         $this->person(40, 'Ann', 'Approver'); $this->grant(40, 902);
-        $tasks->expects(self::once())->method('add_task_programatical');
+        //Fix round 1, finding 10: the assignee is the grant above (40), and
+        //application_id is the literal lower-case string (root CLAUDE.md,
+        //"Conventions") — not Spaces::APPLICATION_ID itself, so a typo'd
+        //constant could not silently keep this test green.
+        $tasks->expects(self::once())->method('add_task_programatical')->with(
+            self::anything(), self::anything(), 40, self::anything(), self::anything(),
+            'spaces', self::anything()
+        );
 
         $answer = json_decode($this->spaces->submit_room_booking([], ['spaces_id' => $room['spaces_id'],
             'date_from' => $day, 'time_from' => '17:00', 'date_to' => $next, 'time_to' => '09:00', 'user_id' => 28]), true);
@@ -181,6 +188,132 @@ final class ApprovalsTest extends TestCase
 
         self::assertCount(1, $tasks->done_hooks);
         self::assertStringContainsString('Denied', (string) ($tasks->done_hooks[0]['summary'] ?? ''));
+    }
+
+    /* ------------------------------------------------- Fix round 1 ------------------------------------------------- */
+
+    /** Fix round 1, finding 3: nobody holds [Spaces] Approver, so [Spaces] Admin answers instead — for both the task and the email. */
+    public function testFallbackToAdminHolderWhenNoApproverHolderExists(): void
+    {
+        $room = $this->room('Board Room', ['approval' => 'always']);
+        $this->person(50, 'Amy', 'Admin');
+        $this->grant(50, 900); // [Spaces] Admin
+        $mail = []; $this->spaces->mailer_override = function (string $kind, array $to, string $subject) use (&$mail) { $mail[] = [$kind, $to, $subject]; return true; };
+        $this->spaces->tasks_override = $tasks = $this->createMock(\estuaries\CoreTasks::class);
+        $tasks->method('create_task_token')->willReturn('token');
+        $tasks->expects(self::once())->method('add_task_programatical')->with(
+            self::anything(), self::anything(), 50, self::anything(), self::anything(), 'spaces', self::anything()
+        );
+
+        $win = ['date_from' => $this->workday(3), 'time_from' => '09:00', 'date_to' => $this->workday(3), 'time_to' => '10:00'];
+        $answer = json_decode($this->spaces->submit_room_booking([], $win + ['spaces_id' => $room['spaces_id'], 'user_id' => 28]), true);
+
+        self::assertTrue($answer['ok']);
+        self::assertSame('roles', $mail[0][0]);
+    }
+
+    /** Fix round 1, finding 3: nobody holds either Spaces role, so core role 2 (Admin) answers — a request always reaches someone. */
+    public function testFallbackToCoreAdminRoleWhenNeitherApproverNorSpacesAdminHolderExists(): void
+    {
+        $room = $this->room('Board Room', ['approval' => 'always']);
+        $this->person(51, 'Sam', 'SuperAdmin');
+        $this->grant(51, 2); // core role 2: Admin
+        $mail = []; $this->spaces->mailer_override = function (string $kind, array $to, string $subject) use (&$mail) { $mail[] = [$kind, $to, $subject]; return true; };
+        $this->spaces->tasks_override = $tasks = $this->createMock(\estuaries\CoreTasks::class);
+        $tasks->method('create_task_token')->willReturn('token');
+        $tasks->expects(self::once())->method('add_task_programatical')->with(
+            self::anything(), self::anything(), 51, self::anything(), self::anything(), 'spaces', self::anything()
+        );
+
+        $win = ['date_from' => $this->workday(3), 'time_from' => '09:00', 'date_to' => $this->workday(3), 'time_to' => '10:00'];
+        $answer = json_decode($this->spaces->submit_room_booking([], $win + ['spaces_id' => $room['spaces_id'], 'user_id' => 28]), true);
+
+        self::assertTrue($answer['ok']);
+        self::assertSame('roles', $mail[0][0]);
+    }
+
+    /** Fix round 1, finding 2: the booking being withdrawn is also off the approvers' task lists — including the deciding approver's own. */
+    public function testCancelingAPendingBookingWithdrawsTheApproversTask(): void
+    {
+        $room = $this->room('Board Room', ['approval' => 'always']);
+        $id   = $this->pendingBooking($room);
+
+        $tasks = (new ReflectionClass(SpacesApproverTasks::class))->newInstanceWithoutConstructor();
+        $tasks->set_tokenprefix('es_spaces');
+        $this->spaces->tasks_override = $tasks;
+
+        $answer = json_decode($this->spaces->cancel_booking([], ['spaces_bookings_id' => $id]), true);
+
+        self::assertTrue($answer['ok']);
+        self::assertSame(["es_spaces-approve-approver-{$id}"], $tasks->cleared_tokens);
+    }
+
+    /** Cancelling a booked (not pending) room never touches the task list — there is nothing waiting on it. */
+    public function testCancelingAnAlreadyBookedRoomTouchesNoTask(): void
+    {
+        $room = $this->room('Board Room');
+        $win  = ['date_from' => $this->workday(3), 'time_from' => '09:00', 'date_to' => $this->workday(3), 'time_to' => '10:00'];
+        $this->spaces->submit_room_booking([], $win + ['spaces_id' => $room['spaces_id'], 'user_id' => 28]);
+        $id = (int) $this->rows('SELECT spaces_bookings_id FROM spaces_bookings')[0]['spaces_bookings_id'];
+
+        $tasks = (new ReflectionClass(SpacesApproverTasks::class))->newInstanceWithoutConstructor();
+        $tasks->set_tokenprefix('es_spaces');
+        $this->spaces->tasks_override = $tasks;
+
+        $this->spaces->cancel_booking([], ['spaces_bookings_id' => $id]);
+
+        self::assertSame([], $tasks->cleared_tokens);
+    }
+
+    /** Fix round 1, finding 8: an approve that loses to a clash since the booking was raised says so, visibly, rather than failing silently. */
+    public function testApprovingThatWouldDoubleBookShowsAVisibleNotice(): void
+    {
+        $room = $this->room('Board Room', ['approval' => 'always']);
+        $day  = $this->workday(6);
+        $id   = $this->pendingBooking($room, ['starts_at' => "$day 09:00:00", 'ends_at' => "$day 10:00:00"]);
+        //another booking landed over the same window while this one waited —
+        //inserted directly, as a race or an import would leave it, not
+        //through book()'s own busy() guard
+        $this->pendingBooking($room, ['starts_at' => "$day 09:30:00", 'ends_at' => "$day 10:30:00", 'status' => 'booked']);
+
+        $this->actAs(40, [3, 902]);
+        $this->person(40, 'Ann', 'Approver');
+
+        $html = $this->spaces->approval_approve([], ['spaces_bookings_id' => $id]);
+
+        self::assertSame('pending', $this->rows('SELECT status FROM spaces_bookings WHERE spaces_bookings_id = ' . $id)[0]['status']);
+        self::assertStringContainsString('Could not approve', $html);
+        self::assertStringContainsString('es_sp_message_error', $html);
+    }
+
+    /** Fix round 1, finding 7: a guest's for_label in the approvals table says "(guest)", as the desk grid marks one. */
+    public function testAGuestsForLabelInTheApprovalsTableSaysGuest(): void
+    {
+        $room = $this->room('Board Room', ['approval' => 'always']);
+        $win  = ['date_from' => $this->workday(3), 'time_from' => '09:00', 'date_to' => $this->workday(3), 'time_to' => '10:00'];
+        $this->spaces->submit_room_booking([], $win + [
+            'spaces_id' => $room['spaces_id'], 'user_other_name' => 'Jane Doe', 'user_other_email' => 'jane@example.org',
+        ]);
+
+        $html = $this->spaces->approvals_table([]);
+
+        self::assertStringContainsString('Jane Doe (guest)', $html);
+    }
+
+    /**
+     * Fix round 1, finding 9: tasks() is cached for the request, not
+     * rebuilt on every call. The harness's own default tasks_override
+     * (NoOpTasks) is cleared first — returning an override trivially
+     * "caches" itself, telling us nothing about the real build-once path.
+     */
+    public function testTasksIsCachedForTheRequest(): void
+    {
+        $this->spaces->tasks_override = null;
+
+        $method = new \ReflectionMethod($this->spaces, 'tasks');
+        $method->setAccessible(true);
+
+        self::assertSame($method->invoke($this->spaces), $method->invoke($this->spaces));
     }
 }
 

@@ -163,12 +163,12 @@ final class OffSiteHandlersTest extends TestCase
     private function colleague(int $id, string $last, string $first, int $active = 1, int $deleted = 0): void
     {
         $this->db->insert(
-            'INSERT INTO users (user_id, user_first, user_last, user_email) VALUES (:id, :first, :last, :email)',
-            ['id' => $id, 'first' => $first, 'last' => $last, 'email' => "u{$id}@example.com"]
+            'INSERT INTO users (user_id, user_first, user_last) VALUES (:id, :first, :last)',
+            ['id' => $id, 'first' => $first, 'last' => $last]
         );
         $this->db->insert(
-            'INSERT INTO user_registry (user_id, active, deleted) VALUES (:id, :active, :deleted)',
-            ['id' => $id, 'active' => $active, 'deleted' => $deleted]
+            'INSERT INTO user_registry (user_id, user_email, active, deleted) VALUES (:id, :email, :active, :deleted)',
+            ['id' => $id, 'email' => "u{$id}@example.com", 'active' => $active, 'deleted' => $deleted]
         );
     }
 

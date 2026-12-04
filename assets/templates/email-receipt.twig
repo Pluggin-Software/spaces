@@ -40,6 +40,7 @@
         {% if reason %}<tr><td style="padding: 8px 12px 8px 0; color: #4A626A; vertical-align: top;">Reason</td><td style="padding: 8px 0;">{{ reason|e }}</td></tr>{% endif %}
     </table>
 
+    {% if not is_guest %}
     <p style="margin: 0 0 8px;">
         {% if template == 'denied' and link %}
             <a href="{{ link|e }}" style="display: inline-block; padding: 10px 18px; background: #105460; color: #FFFFFF; text-decoration: none; border-radius: 8px; font-weight: 600;">Book another room</a>
@@ -49,5 +50,6 @@
     </p>
     {% if template != 'denied' %}
         <p style="margin: 14px 0 0; font-size: 13px; color: #4A626A;">Need to cancel? Open your bookings and cancel it, so the room frees up for someone else.</p>
+    {% endif %}
     {% endif %}
 </div>

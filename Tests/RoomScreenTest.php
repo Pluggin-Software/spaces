@@ -276,4 +276,147 @@ final class RoomScreenTest extends TestCase
         self::assertTrue($answer['ok']);
         self::assertStringStartsWith('Booked, and waiting for approval: this room needs approval.', $answer['message']);
     }
+
+    /** Fix round 1, finding 4: the outcome is also shown visibly, not only spoken through the live region. */
+    public function testSubmitRoomBookingShowsTheOutcomeVisiblyInTheReturnedPicks(): void
+    {
+        $room = $this->room('Board Room');
+        $win  = $this->window();
+
+        $answer = json_decode($this->spaces->submit_room_booking([], $win + ['spaces_id' => $room['spaces_id'], 'user_id' => 28]), true);
+
+        self::assertStringContainsString('id="es_sp_room_result"', $answer['html']);
+        //the template escapes it (Twig autoescape); the JSON message is plain
+        self::assertStringContainsString(htmlspecialchars($answer['message'], ENT_QUOTES), $answer['html']);
+        self::assertStringContainsString('es_sp_message_success', $answer['html']);
+    }
+
+    /** A window error is shown visibly too, not only as the JSON message. */
+    public function testAWindowErrorShowsVisiblyInThePicks(): void
+    {
+        $room = $this->room('Board Room');
+
+        $answer = json_decode($this->spaces->submit_room_booking([], [
+            'spaces_id' => $room['spaces_id'], 'date_from' => $this->workday(3), 'time_from' => '10:00',
+            'date_to' => $this->workday(3), 'time_to' => '09:00', 'user_id' => 28,
+        ]), true);
+
+        self::assertFalse($answer['ok']);
+        self::assertStringContainsString('es_sp_message_error', $answer['html']);
+        self::assertStringContainsString(htmlspecialchars($answer['message'], ENT_QUOTES), $answer['html']);
+    }
+
+    /** Fix round 1, finding 5: the mail goes to the person booked for, so the message names them, not "you". */
+    public function testBookingForAColleagueNamesThemAsWhoGetsTheConfirmation(): void
+    {
+        $this->person(30, 'Jane', 'Doe');
+        $room = $this->room('Board Room');
+        $win  = $this->window();
+
+        $answer = json_decode($this->spaces->submit_room_booking([], $win + ['spaces_id' => $room['spaces_id'], 'user_id' => 30]), true);
+
+        self::assertTrue($answer['ok']);
+        self::assertSame(
+            "Booked for Jane Doe. It is in the room's calendar, and the confirmation is on its way to them — not you.",
+            $answer['message']
+        );
+    }
+
+    /** Booking for a guest names the guest the same way. */
+    public function testBookingForAGuestNamesTheGuestAsWhoGetsTheConfirmation(): void
+    {
+        $room = $this->room('Board Room');
+        $win  = $this->window();
+
+        $answer = json_decode($this->spaces->submit_room_booking([], $win + [
+            'spaces_id' => $room['spaces_id'], 'user_other_name' => 'Jane Doe', 'user_other_email' => 'jane@example.org',
+        ]), true);
+
+        self::assertTrue($answer['ok']);
+        self::assertSame(
+            "Booked for Jane Doe. It is in the room's calendar, and the confirmation is on its way to them — not you.",
+            $answer['message']
+        );
+    }
+
+    /** Booking for a colleague while the room needs approval still names them, not "you". */
+    public function testBookingForAColleagueWhenPendingNamesThem(): void
+    {
+        $this->person(30, 'Jane', 'Doe');
+        $room = $this->room('Board Room', ['approval' => 'always']);
+        $win  = $this->window();
+
+        $answer = json_decode($this->spaces->submit_room_booking([], $win + ['spaces_id' => $room['spaces_id'], 'user_id' => 30]), true);
+
+        self::assertTrue($answer['ok']);
+        self::assertSame(
+            'Booked for Jane Doe, and waiting for approval: this room needs approval. They will get an email when an approver has looked at it — not you.',
+            $answer['message']
+        );
+    }
+
+    /** Fix round 1, finding 7: a guest's booking is marked "(guest)" in the room's day lines, as the desk grid marks one. */
+    public function testARoomsDayLinesMarkAGuestBooking(): void
+    {
+        $room = $this->room('Board Room');
+        $win  = $this->window();
+        $this->spaces->submit_room_booking([], $win + [
+            'spaces_id' => $room['spaces_id'], 'user_other_name' => 'Jane Doe', 'user_other_email' => 'jane@example.org',
+        ]);
+
+        $answer = json_decode($this->spaces->ajax_room_picks([], $win), true);
+
+        self::assertStringContainsString('Jane Doe (guest)', $answer['html']);
+    }
+
+    /** Fix round 1, finding 6: a guest can't sign in, so their receipt leaves out the "See your bookings" link and the cancel note. */
+    public function testGuestReceiptLeavesOutTheBookingsLinkAndTheCancelNote(): void
+    {
+        $room = $this->room('Board Room');
+        $win  = $this->window();
+        $mail = [];
+        $this->spaces->mailer_override = function (string $kind, array $to, string $subject, string $html = '') use (&$mail) {
+            $mail[] = [$kind, $to, $subject, $html];
+
+            return true;
+        };
+
+        $this->spaces->submit_room_booking([], $win + [
+            'spaces_id' => $room['spaces_id'], 'user_other_name' => 'Jane Doe', 'user_other_email' => 'jane@example.org',
+        ]);
+
+        self::assertStringNotContainsString('See your bookings', $mail[0][3]);
+        self::assertStringNotContainsString('Need to cancel', $mail[0][3]);
+    }
+
+    /** A staff receipt, by contrast, keeps both. */
+    public function testStaffReceiptKeepsTheBookingsLinkAndTheCancelNote(): void
+    {
+        $room = $this->room('Board Room');
+        $win  = $this->window();
+        $mail = [];
+        $this->spaces->mailer_override = function (string $kind, array $to, string $subject, string $html = '') use (&$mail) {
+            $mail[] = [$kind, $to, $subject, $html];
+
+            return true;
+        };
+
+        $this->spaces->submit_room_booking([], $win + ['spaces_id' => $room['spaces_id'], 'user_id' => 28]);
+
+        self::assertStringContainsString('See your bookings', $mail[0][3]);
+        self::assertStringContainsString('Need to cancel', $mail[0][3]);
+    }
+
+    /** Fix round 1, finding 11: From/To are Forms::select_drop(), not a hand-written &lt;select&gt;. */
+    public function testFromAndToAreBuiltWithFormsSelectDrop(): void
+    {
+        $this->room('Board Room');
+
+        $out = $this->spaces->rout_rooms();
+
+        self::assertStringContainsString("<label for='es_sp_room_from'>From</label><select name='time_from' id='es_sp_room_from'", $out);
+        self::assertStringContainsString("<label for='es_sp_room_to'>To</label><select name='time_to' id='es_sp_room_to'", $out);
+        self::assertStringContainsString('<option value=\'07:00\'', $out);
+        self::assertStringContainsString('7:00 AM', $out);
+    }
 }

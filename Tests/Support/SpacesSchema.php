@@ -154,13 +154,17 @@ final class SpacesSchema
 
             // The display-name columns Spaces reads. Names live on `users`
             // (user_first, user_last), never on user_registry (root
-            // CLAUDE.md, "user_registry has no names"); user_email is held
-            // here too for the harness's convenience, as the brief asks.
+            // CLAUDE.md, "user_registry has no names"). `users` has NO
+            // user_email column on the real install (web/core/assets/
+            // install/users.sql) — a reversed mistake Fix round 1 caught:
+            // email lives on user_registry only, and it was being read from
+            // the wrong table, silently losing every staff receipt/decision
+            // email in production (DB.php never throws; $to_email ended up
+            // '').
             'CREATE TABLE users (
                 user_id INTEGER PRIMARY KEY,
                 user_first TEXT NOT NULL DEFAULT \'\',
-                user_last TEXT NOT NULL DEFAULT \'\',
-                user_email TEXT NOT NULL DEFAULT \'\'
+                user_last TEXT NOT NULL DEFAULT \'\'
             )',
 
             // Mirrors web/core/assets/install/user_registry.sql: the
@@ -169,7 +173,9 @@ final class SpacesSchema
             // get_users_by_roles() (built on UserRegistry's own queries)
             // read both unconditionally, reached through
             // Concerns\Rooms::request_approval() and
-            // Concerns\Desks::booking_for_vars()'s user_drop() (Task 10).
+            // Concerns\Desks::booking_for_vars()'s user_drop() (Task 10);
+            // Concerns\Rooms::send_notice() reads user_email directly, the
+            // one real column for a staff person's address.
             'CREATE TABLE user_registry (
                 user_id INTEGER PRIMARY KEY,
                 username TEXT NOT NULL DEFAULT \'\',

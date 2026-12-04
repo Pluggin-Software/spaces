@@ -252,23 +252,24 @@ trait SpacesHarness
     }
 
     /**
-     * A person who can be looked up by id: a row in `users` (the name) and
-     * `user_registry` (the account, active by default).
+     * A person who can be looked up by id: a row in `users` (the name —
+     * NOT the email; `users` has no user_email column on the real install,
+     * Fix round 1) and `user_registry` (the account, active by default,
+     * and the one real place an address lives).
      */
     protected function person(int $id, string $first, string $last): void
     {
         $this->db->insert(
-            'INSERT INTO users (user_id, user_first, user_last, user_email) VALUES (:id, :first, :last, :email)',
-            [
-                'id'    => $id,
-                'first' => $first,
-                'last'  => $last,
-                'email' => strtolower($first . '.' . $last) . '@example.com',
-            ]
+            'INSERT INTO users (user_id, user_first, user_last) VALUES (:id, :first, :last)',
+            ['id' => $id, 'first' => $first, 'last' => $last]
         );
         $this->db->insert(
-            'INSERT INTO user_registry (user_id, active, deleted) VALUES (:id, 1, 0)',
-            ['id' => $id]
+            'INSERT INTO user_registry (user_id, username, user_email, active, deleted) VALUES (:id, :username, :email, 1, 0)',
+            [
+                'id'       => $id,
+                'username' => strtolower($first . '.' . $last),
+                'email'    => strtolower($first . '.' . $last) . '@example.com',
+            ]
         );
     }
 

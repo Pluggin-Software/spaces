@@ -32,6 +32,9 @@ trait Rooms
 
     private const APPROVALS_TARGET = 'es_sp_approvals_table';
 
+    /** CoreTasks is not cheap to build (CoreTasks -> CoreNotifications -> User); built once per request. */
+    private ?CoreTasks $tasks_cached = null;
+
     /*
      * ------------------------------------------------------------- the page
      */
@@ -72,9 +75,13 @@ trait Rooms
             'is_admin'     => $this->is_admin,
             'is_approver'  => $this->access()->is_approver(),
             'date'         => $today,
-            'time_options' => self::time_options(),
-            'time_from'    => $time_from,
-            'time_to'      => $time_to,
+            //Forms::select_drop(), as the brief asks, rather than a
+            //hand-written <select> — every public Forms method is already
+            //reachable, and this is the one other Spaces screens already
+            //use for a dropdown (root CLAUDE.md, "Form elements are
+            //extendable on purpose").
+            'time_from_select' => $this->select_drop('From', 'time_from', self::time_options(), $time_from, select_id: 'es_sp_room_from'),
+            'time_to_select'   => $this->select_drop('To', 'time_to', self::time_options(), $time_to, select_id: 'es_sp_room_to'),
             'preselect'    => $preselect,
         ] + $this->booking_for_vars();
 
@@ -115,7 +122,10 @@ trait Rooms
      * Book a room: the window, the room, may_book(), a guest resolved
      * through UsersExternal::process() when an email is posted (as Desk
      * Reservations does), then RoomBookings::book(). Pending asks the
-     * approvers; booked sends the receipt. JSON {ok, message, html}.
+     * approvers; booked sends the receipt. JSON {ok, message, html}: html
+     * carries the same message visibly (a status line above the picks),
+     * so a screen reader hears it through the live region and a sighted
+     * person sees it rather than only the picks list changing.
      */
     public function submit_room_booking($get = [], $post = []): string
     {
@@ -133,56 +143,85 @@ trait Rooms
             (string) ($post['time_to'] ?? '')
         );
 
+        $picks = fn (?array $message = null) => $this->room_picks_html(
+            (string) ($post['date_from'] ?? ''),
+            (string) ($post['time_from'] ?? ''),
+            (string) ($post['date_to'] ?? ($post['date_from'] ?? '')),
+            (string) ($post['time_to'] ?? ''),
+            $message
+        );
+
         if (!$window['ok']) {
-            return $this->json(['ok' => false, 'message' => $window['message']]);
+            $message = ['text' => $window['message'], 'type' => 'error'];
+
+            return $this->json(['ok' => false, 'message' => $window['message'], 'html' => $picks($message)]);
         }
 
         $space_id = (int) ($post['spaces_id'] ?? 0);
         $room     = $this->inventory()->live($space_id);
 
         if ($room === null || ($room['kind'] ?? '') !== 'room') {
-            return $this->json(['ok' => false, 'message' => RoomBookings::MSG_NO_ROOM]);
+            $message = ['text' => RoomBookings::MSG_NO_ROOM, 'type' => 'error'];
+
+            return $this->json(['ok' => false, 'message' => RoomBookings::MSG_NO_ROOM, 'html' => $picks($message)]);
         }
 
         if (!$this->access()->may_book($room)) {
-            return $this->json(['ok' => false, 'message' => "That room isn't one you can book."]);
+            $text = "That room isn't one you can book.";
+
+            return $this->json(['ok' => false, 'message' => $text, 'html' => $picks(['text' => $text, 'type' => 'error'])]);
         }
 
         $post = $this->default_to_me($post);
 
+        $me = $this->access()->me();
         $who = ['user_id' => null, 'users_external_id' => null];
+        $for_name = '';
+        $is_guest = false;
         $guest_email = trim((string) ($post['user_other_email'] ?? ''));
         if ($guest_email !== '') {
             $ext = $this->users_external()->process((string) ($post['user_other_name'] ?? ''), $guest_email);
             $who['users_external_id'] = (int) ($ext['users_external_id'] ?? 0) ?: null;
+            $for_name = (string) ($ext['username'] ?? '');
+            $is_guest = true;
         } else {
             $who['user_id'] = (int) ($post['user_id'] ?? 0) ?: null;
+            if ($who['user_id'] !== null && $who['user_id'] !== $me) {
+                $for_name = $this->person_name($who['user_id']);
+            }
         }
+        //Booking for themselves: no guest, and either nobody picked (user_id
+        //null, default_to_me() already made that $me) or they picked themselves.
+        $is_self = !$is_guest && ($who['user_id'] === null || $who['user_id'] === $me);
 
         $reason = trim((string) ($post['reason'] ?? ''));
-        $result = $this->room_bookings()->book($room, $who, $this->access()->me(), $window['from'], $window['to'], $reason);
-
-        $picks = fn () => $this->room_picks_html(
-            (string) ($post['date_from'] ?? ''),
-            (string) ($post['time_from'] ?? ''),
-            (string) ($post['date_to'] ?? ($post['date_from'] ?? '')),
-            (string) ($post['time_to'] ?? '')
-        );
+        $result = $this->room_bookings()->book($room, $who, $me, $window['from'], $window['to'], $reason);
 
         if (!$result['ok']) {
-            return $this->json(['ok' => false, 'message' => $result['message'], 'html' => $picks()]);
+            return $this->json(['ok' => false, 'message' => $result['message'], 'html' => $picks(['text' => $result['message'], 'type' => 'error'])]);
         }
+
+        //Who actually gets the email, named plainly when it is not the
+        //person booking (the mail goes to the booking's own person, never
+        //to the submitter): the name in the first sentence, "they"/"them"
+        //after — so a missing name (an odd guest row with no username)
+        //never opens a sentence with a lowercase pronoun.
+        $for_phrase = $for_name !== '' ? $for_name : ($is_guest ? 'the guest' : 'the person you picked');
 
         if (($result['status'] ?? '') === 'pending') {
             $this->request_approval((int) $result['id']);
             $why = (string) ($room['approval'] ?? 'never') === 'always' ? 'this room needs approval' : 'it runs overnight';
-            $message = "Booked, and waiting for approval: {$why}. You will get an email when an approver has looked at it.";
+            $message = $is_self
+                ? "Booked, and waiting for approval: {$why}. You will get an email when an approver has looked at it."
+                : "Booked for {$for_phrase}, and waiting for approval: {$why}. They will get an email when an approver has looked at it — not you.";
         } else {
             $this->send_notice((int) $result['id'], null);
-            $message = "Booked. It is in the room's calendar, and a confirmation is on its way to you.";
+            $message = $is_self
+                ? "Booked. It is in the room's calendar, and a confirmation is on its way to you."
+                : "Booked for {$for_phrase}. It is in the room's calendar, and the confirmation is on its way to them — not you.";
         }
 
-        return $this->json(['ok' => true, 'message' => $message, 'html' => $picks()]);
+        return $this->json(['ok' => true, 'message' => $message, 'html' => $picks(['text' => $message, 'type' => ($result['status'] ?? '') === 'pending' ? 'info' : 'success'])]);
     }
 
     /**
@@ -200,7 +239,7 @@ trait Rooms
         $id = (int) ($post['spaces_bookings_id'] ?? 0);
 
         $row = $this->db->select(
-            'SELECT b.spaces_bookings_id, b.user_id, b.submitter_user_id, s.kind
+            'SELECT b.spaces_bookings_id, b.user_id, b.submitter_user_id, b.status, s.kind
                FROM spaces_bookings b
                JOIN spaces s ON s.spaces_id = b.spaces_id
               WHERE b.spaces_bookings_id = :id',
@@ -220,9 +259,20 @@ trait Rooms
             return $this->json(['ok' => false, 'message' => 'You may not cancel that booking.']);
         }
 
-        $ok = ($row['kind'] ?? '') === 'room'
+        $is_room    = ($row['kind'] ?? '') === 'room';
+        $was_pending = $is_room && ($row['status'] ?? '') === 'pending';
+
+        $ok = $is_room
             ? $this->room_bookings()->cancel($id)
             : $this->desk_bookings()->cancel($id);
+
+        //The booking it would have approved is gone, so withdraw every
+        //approver's copy — including the one who would still be deciding
+        //it (no "except" user), unlike close_approval_task()'s own, which
+        //leaves the deciding approver's own task to be marked done.
+        if ($ok && $was_pending) {
+            $this->tasks()->delete_programmatic_tasks_by_token($this->tasks()->create_task_token('approve', $id, 'approver'));
+        }
 
         return $this->json([
             'ok'      => $ok,
@@ -277,7 +327,7 @@ trait Rooms
      * sortable headers and a pager"). Built once, used by the page, the
      * ajax refresh, and Approve/Deny's own answer.
      */
-    public function approvals_table(array $src): string
+    public function approvals_table(array $src, ?array $message = null): string
     {
         $list = $this->approvals_list();
         [$where, $bind] = $this->approvals_where($src);
@@ -306,12 +356,14 @@ trait Rooms
         $rows = array_map(fn (array $r): array => $this->decorate_pending_row($r), $rows);
 
         return Templater::fill_template($this->module_path . '/assets/templates/approvals-table.twig', null, [
-            'rows'      => $rows,
-            'list'      => $list->controls($state),
-            'target'    => $list->target(),
-            'targetdiv' => $list->targetdiv(),
-            'useclass'  => Spaces::class,
-            'url'       => $this->base_url,
+            'rows'         => $rows,
+            'list'         => $list->controls($state),
+            'target'       => $list->target(),
+            'targetdiv'    => $list->targetdiv(),
+            'useclass'     => Spaces::class,
+            'url'          => $this->base_url,
+            'message'      => $message['text'] ?? null,
+            'message_type' => $message['type'] ?? null,
         ]);
     }
 
@@ -349,8 +401,9 @@ trait Rooms
     {
         $row['room']      = (string) ($row['room_name'] ?? '');
         $row['when']      = $this->when_text((string) $row['starts_at'], (string) $row['ends_at']);
+        //" (guest)" after a guest's name, as the desk grid marks one (week_table()).
         $row['for_label'] = !empty($row['users_external_id'])
-            ? (trim((string) ($row['username'] ?? '')) ?: 'a guest')
+            ? (trim((string) ($row['username'] ?? '')) ?: 'Someone') . ' (guest)'
             : (trim(($row['user_first'] ?? '') . ' ' . ($row['user_last'] ?? '')) ?: 'Someone');
 
         $submitter = (int) ($row['submitter_user_id'] ?? 0);
@@ -383,13 +436,42 @@ trait Rooms
         }
 
         $id = (int) ($post['spaces_bookings_id'] ?? 0);
+        $message = null;
 
         if ($this->room_bookings()->approve($id, $this->access()->me())) {
             $this->send_notice($id, true);
             $this->close_approval_task($id, 'Approved');
+        } else {
+            $message = ['text' => $this->approve_failure_reason($id), 'type' => 'error'];
         }
 
-        return $this->approvals_table($post);
+        return $this->approvals_table($post, $message);
+    }
+
+    /**
+     * Why RoomBookings::approve() just said no: the row is no longer
+     * pending (already decided, or deleted), or — the case worth a clear
+     * notice (Fix round 1, finding 8) — another live booking has since
+     * taken some of that time, which approving would have double-booked.
+     */
+    private function approve_failure_reason(int $id): string
+    {
+        $row = $this->room_bookings()->get($id);
+
+        if ($row === null || ($row['status'] ?? '') !== 'pending' || (int) ($row['deleted'] ?? 0) !== 0) {
+            return 'That booking is no longer waiting for approval.';
+        }
+
+        $clashes = count($this->room_bookings()->busy(
+            [(int) $row['spaces_id']],
+            (string) $row['starts_at'],
+            (string) $row['ends_at'],
+            $id
+        ));
+
+        return $clashes > 0
+            ? 'Could not approve: another booking has since taken some of that time. Deny this one, or resolve the clash first.'
+            : 'Could not approve just now. Try again in a minute.';
     }
 
     /** Deny a pending booking: the reason is stored, the person is emailed it, and the approver's own task is closed. */
@@ -411,15 +493,21 @@ trait Rooms
     }
 
     /**
-     * A pending booking needs an approver: the approver (named role) and
-     * admin roles are emailed (send_to_roles()), and every holder of the
-     * approver role gets a programmatic task — Checkout's
-     * create_approval_tasks(), adapted.
+     * A pending booking needs an approver: the first non-empty tier of
+     * approval_audience() is both emailed (send_to_roles()) and given a
+     * programmatic task each — Checkout's create_approval_tasks(),
+     * adapted. Nothing is sent when nobody at all holds any of the three
+     * roles (approval_audience()'s own last resort).
      */
     protected function request_approval(int $id): void
     {
         $row = $this->room_bookings()->get($id);
         if ($row === null) {
+            return;
+        }
+
+        $audience = $this->approval_audience();
+        if ($audience['role_ids'] === []) {
             return;
         }
 
@@ -440,15 +528,11 @@ trait Rooms
             'link'     => $link,
         ]);
 
-        $approver_role_id = (int) ($this->module_config['roles'][Spaces::ROLE_APPROVER] ?? 0);
-        $admin_role_id    = (int) ($this->module_config['roles'][Spaces::ROLE_ADMIN] ?? 0);
-
-        $this->send_to_roles([$approver_role_id, $admin_role_id], "Needs approval: {$room}, {$when}", $html);
+        $this->send_to_roles($audience['role_ids'], "Needs approval: {$room}, {$when}", $html);
 
         $submitter = (int) ($row['submitter_user_id'] ?? 0);
-        $usr = new User($this->core, $this->get, $this->post, $this->session);
 
-        foreach ($usr->get_users_by_roles([$approver_role_id]) as $approver) {
+        foreach ($audience['holders'] as $approver) {
             $approver_id = (int) ($approver['user_id'] ?? 0);
             if ($approver_id <= 0) {
                 continue;
@@ -464,6 +548,36 @@ trait Rooms
                 $link
             );
         }
+    }
+
+    /**
+     * Who answers a pending booking: [Spaces] Approver holders, or — when
+     * nobody holds that — [Spaces] Admin holders, or — when nobody holds
+     * either — core role 2 (Admin). The first tier with anybody in it
+     * wins, for both the task and the email, so a request always reaches
+     * at least one person rather than nobody at all (Fix round 1, finding 3).
+     *
+     * @return array{role_ids: list<int>, holders: list<array<string,mixed>>}
+     */
+    private function approval_audience(): array
+    {
+        $approver_role_id = (int) ($this->module_config['roles'][Spaces::ROLE_APPROVER] ?? 0);
+        $admin_role_id    = (int) ($this->module_config['roles'][Spaces::ROLE_ADMIN] ?? 0);
+
+        $usr = new User($this->core, $this->get, $this->post, $this->session);
+
+        foreach ([$approver_role_id, $admin_role_id, 2] as $role_id) {
+            if ($role_id <= 0) {
+                continue;
+            }
+
+            $holders = $usr->get_users_by_roles([$role_id]);
+            if ($holders !== []) {
+                return ['role_ids' => [$role_id], 'holders' => $holders];
+            }
+        }
+
+        return ['role_ids' => [], 'holders' => []];
     }
 
     /**
@@ -528,8 +642,9 @@ trait Rooms
             return false;
         }
 
+        $is_guest = !empty($row['users_external_id']);
         $to_email = '';
-        if (!empty($row['users_external_id'])) {
+        if ($is_guest) {
             $guest = $this->db->select(
                 'SELECT user_email FROM users_external WHERE users_external_id = :id',
                 ['id' => (int) $row['users_external_id']],
@@ -537,7 +652,12 @@ trait Rooms
             );
             $to_email = trim((string) ($guest['user_email'] ?? ''));
         } elseif (!empty($row['user_id'])) {
-            $user = $this->db->select('SELECT user_email FROM users WHERE user_id = :id', ['id' => (int) $row['user_id']], true);
+            //Email lives on user_registry, never on `users` (root CLAUDE.md,
+            //"user_registry has no names" — the matching rule the other
+            //way: users has no address book columns). estuaries\Checkout's
+            //own request_authorization() reads it the same way, through
+            //User::get_user_email().
+            $user = $this->db->select('SELECT user_email FROM user_registry WHERE user_id = :id', ['id' => (int) $row['user_id']], true);
             $to_email = trim((string) ($user['user_email'] ?? ''));
         }
 
@@ -549,8 +669,8 @@ trait Rooms
         $room     = (string) ($row['name'] ?? '');
         $when     = $this->when_text((string) $row['starts_at'], (string) $row['ends_at']);
         $for      = $this->person_name(
-            !empty($row['users_external_id']) ? null : ((int) ($row['user_id'] ?? 0) ?: null),
-            !empty($row['users_external_id']) ? (int) $row['users_external_id'] : null
+            $is_guest ? null : ((int) ($row['user_id'] ?? 0) ?: null),
+            $is_guest ? (int) $row['users_external_id'] : null
         );
 
         $body = Templater::fill_template($this->module_path . '/assets/templates/email-receipt.twig', null, [
@@ -558,6 +678,7 @@ trait Rooms
             'title'       => $room,
             'when'        => $when,
             'for_name'    => $for,
+            'is_guest'    => $is_guest,
             'reason'      => trim((string) ($row['reason'] ?? '')),
             'deny_reason' => trim((string) ($row['deny_reason'] ?? '')),
             'home'        => $this->core->full_base_web_url . ($this->links['mine'] ?? $this->links['index'] ?? ''),
@@ -592,17 +713,26 @@ trait Rooms
         return Mailer::sendamail2($to, $subject, $html);
     }
 
-    /** CoreTasks over this request, token-prefixed 'es_spaces'; tasks_override when set (never a real one in a test). */
+    /**
+     * CoreTasks over this request, token-prefixed 'es_spaces'; tasks_override
+     * when set (never a real one in a test). Cached: building one builds a
+     * CoreNotifications and a User underneath it, not worth doing twice in
+     * one request (close_approval_task() alone calls tasks() four times).
+     */
     protected function tasks(): CoreTasks
     {
         if ($this->tasks_override !== null) {
             return $this->tasks_override;
         }
 
+        if ($this->tasks_cached !== null) {
+            return $this->tasks_cached;
+        }
+
         $tasks = new CoreTasks($this->core, $this->get, $this->post, $this->session, Spaces::APPLICATION_ID);
         $tasks->set_tokenprefix((string) ($this->module_config['module_machine_name'] ?? 'es_spaces'));
 
-        return $tasks;
+        return $this->tasks_cached = $tasks;
     }
 
     /*
@@ -613,16 +743,22 @@ trait Rooms
      * Every room this person may book, for the posted window: free and
      * bookable with a Book button ("Needs approval" when the room's
      * setting asks for it), booked and greyed with when it frees up, and
-     * that day's bookings as text underneath either way.
+     * that day's bookings as text underneath either way. $message, when
+     * given, is shown as a visible status line above the list (Fix round 1,
+     * finding 4) — the live region (rooms.js's announce()) still speaks
+     * the same text for a screen reader, but a sighted person was
+     * otherwise left reading nothing but a list that changed.
      */
-    private function room_picks_html(string $date_from, string $time_from, string $date_to, string $time_to): string
+    private function room_picks_html(string $date_from, string $time_from, string $date_to, string $time_to, ?array $message = null): string
     {
         $window = RoomBookings::window($date_from, $time_from, $date_to, $time_to);
 
         if (!$window['ok']) {
             return Templater::fill_template($this->module_path . '/assets/templates/rooms-picks.twig', null, [
-                'readable' => false,
-                'rooms'    => [],
+                'readable'     => false,
+                'rooms'        => [],
+                'message'      => $message['text'] ?? null,
+                'message_type' => $message['type'] ?? null,
             ]);
         }
 
@@ -661,8 +797,10 @@ trait Rooms
         }
 
         return Templater::fill_template($this->module_path . '/assets/templates/rooms-picks.twig', null, [
-            'readable' => true,
-            'rooms'    => $out,
+            'readable'     => true,
+            'rooms'        => $out,
+            'message'      => $message['text'] ?? null,
+            'message_type' => $message['type'] ?? null,
         ]);
     }
 
@@ -673,10 +811,15 @@ trait Rooms
         $to   = \DateTime::createFromFormat('Y-m-d H:i:s', (string) ($b['ends_at'] ?? ''));
         $time = ($from !== false ? self::short_time($from) : '') . '–' . ($to !== false ? self::short_time($to) : '');
 
+        $is_guest = !empty($b['users_external_id']);
         $who = $this->person_name(
-            !empty($b['users_external_id']) ? null : ((int) ($b['user_id'] ?? 0) ?: null),
-            !empty($b['users_external_id']) ? (int) $b['users_external_id'] : null
+            $is_guest ? null : ((int) ($b['user_id'] ?? 0) ?: null),
+            $is_guest ? (int) $b['users_external_id'] : null
         );
+        //" (guest)" after the name, as the desk grid marks one (week_table()).
+        if ($is_guest) {
+            $who .= ' (guest)';
+        }
 
         $pending = (($b['status'] ?? '') === 'pending') ? ' (pending approval)' : '';
 

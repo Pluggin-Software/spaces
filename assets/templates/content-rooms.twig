@@ -8,8 +8,8 @@
   once the first picks render.
 
   Autoescaped (the module's config.php): userdrop/user_other_email/
-  user_other_name/me_name are Forms output, already escaped where it builds
-  values, and print |raw.
+  user_other_name/me_name/time_from_select/time_to_select are Forms output,
+  already escaped where it builds values, and print |raw.
 #}
 <div class="es_sp_page">
 {% if is_admin or is_approver %}
@@ -51,16 +51,8 @@
         <label for="es_sp_room_date">Date
             <input type="date" id="es_sp_room_date" name="date_from" value="{{ date }}" required>
         </label>
-        <label for="es_sp_room_from">From
-            <select id="es_sp_room_from" name="time_from" class="form form-select">
-                {% for value, label in time_options %}<option value="{{ value }}"{% if value == time_from %} selected{% endif %}>{{ label }}</option>{% endfor %}
-            </select>
-        </label>
-        <label for="es_sp_room_to">To
-            <select id="es_sp_room_to" name="time_to" class="form form-select">
-                {% for value, label in time_options %}<option value="{{ value }}"{% if value == time_to %} selected{% endif %}>{{ label }}</option>{% endfor %}
-            </select>
-        </label>
+        {{ time_from_select|raw }}
+        {{ time_to_select|raw }}
     </div>
     <p>
         <button type="button" class="es_sp_room_another_day" aria-expanded="false" aria-controls="es_sp_room_date_to_wrap">Ends on another day</button>
