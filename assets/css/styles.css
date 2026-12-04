@@ -689,6 +689,118 @@
     color: #a3261b;                       /* 6.4:1 */
 }
 
+/* The panel's form wears the Rooms form's fields (1.0.0): the theme's own
+   legend (large, ruled) and uppercase labels reset, every control 44px with
+   the same border and radius, the times stacked label-over-box. Shared by
+   the "When will you be at the desk?" panel (offsite-hours.twig). */
+.es_sp_offsite_form legend {
+    width: auto;
+    margin: 0;
+    padding: 0 6px;
+    border: 0;
+    font-size: 1.05rem;
+    line-height: 1.3;
+}
+.es_sp_offsite_form label {
+    display: block;
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: normal;
+    text-transform: none;
+    color: #12313B;                       /* 13.9:1 */
+}
+.es_sp_offsite_form .es_sp_offsite_hint {
+    margin-top: 2px;
+    font-size: 12.5px;
+    font-weight: 400;
+    text-transform: none;
+    color: #4A626A;                       /* 6.4:1 */
+}
+.es_sp_offsite_form input[type="text"],
+.es_sp_offsite_form input[type="time"],
+.es_sp_offsite_form select {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    height: 44px;
+    margin: 0;
+    padding: 0 12px;
+    border: 1px solid #8A9BA1;            /* 3.0:1 edge against white */
+    border-radius: 10px;
+    background: #fff;
+    color: #12313B;
+    font: inherit;
+    font-size: 15px;
+    box-shadow: none;
+}
+.es_sp_offsite_form input:focus-visible,
+.es_sp_offsite_form select:focus-visible {
+    outline: 3px solid #084359;
+    outline-offset: 2px;
+    border-color: #1A607A;
+}
+.es_sp_offsite_form #es_sp_off_location {
+    margin-top: -4px;                     /* sits under its label, not a gap away */
+}
+.es_sp_offsite_times label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.es_sp_offsite_desk {
+    padding: 12px 14px;
+}
+.es_sp_offsite_desk p {
+    font-size: 14px;
+    color: #12313B;
+}
+.es_sp_offsite_person label {
+    margin-bottom: 4px;
+}
+.es_sp_offsite_buttons {
+    margin-top: 4px;
+}
+/* Save is the one thing most people came to do */
+.es_sp_for_btn.es_sp_offsite_save {
+    background: #1A607A;
+    border-color: #1A607A;
+    color: #fff;                          /* 7.0:1 */
+}
+.es_sp_for_btn.es_sp_offsite_save:hover {
+    background: #084359;
+    border-color: #084359;
+}
+@media (max-width: 420px) {
+    .es_sp_offsite_times { grid-template-columns: 1fr; }
+}
+/* the Person picker is Select2 (Forms::type_ahead_select()): its box is a
+   span, not the select, so it takes the same height and edge by hand */
+.es_sp_offsite_person .select2-container {
+    width: 100% !important;               /* Select2 writes an inline width */
+}
+.es_sp_offsite_person .select2-container--default .select2-selection--single {
+    height: 44px;
+    border: 1px solid #8A9BA1;
+    border-radius: 10px;
+}
+.es_sp_offsite_person .select2-container--default .select2-selection--single .select2-selection__rendered {
+    padding-left: 12px;
+    line-height: 42px;
+    font-size: 15px;
+    color: #12313B;
+}
+.es_sp_offsite_person .select2-container--default .select2-selection--single .select2-selection__arrow {
+    height: 42px;
+    right: 6px;
+}
+.es_sp_offsite_person .select2-container--default.select2-container--focus .select2-selection--single,
+.es_sp_offsite_person .select2-container--default.select2-container--open .select2-selection--single {
+    outline: 3px solid #084359;
+    outline-offset: 2px;
+    border-color: #1A607A;
+}
+
 .es_sp_desk[aria-busy="true"] {
     background-image: repeating-linear-gradient(-45deg, transparent 0 8px, rgba(26, 96, 122, 0.10) 8px 16px);
 }
