@@ -48,23 +48,24 @@
 <form id="es_sp_room_form" class="es_sp_room_form" method="post" novalidate data-preselect="{{ preselect }}">
     {{ csrf_field }}
     <div class="es_sp_room_window">
-        <label for="es_sp_room_date">Date
+        <div class="es_sp_room_field">
+            <label for="es_sp_room_date">Date</label>
             <input type="date" id="es_sp_room_date" name="date_from" value="{{ date }}" required>
-        </label>
-        {{ time_from_select|raw }}
-        {{ time_to_select|raw }}
-    </div>
-    <p>
-        <button type="button" class="es_sp_room_another_day" aria-expanded="false" aria-controls="es_sp_room_date_to_wrap">Ends on another day</button>
-    </p>
-    <div id="es_sp_room_date_to_wrap" class="es_sp_room_date_to_wrap" hidden>
-        <label for="es_sp_room_date_to">Ends on
+        </div>
+        <div class="es_sp_room_field">{{ time_from_select|raw }}</div>
+        <div id="es_sp_room_date_to_wrap" class="es_sp_room_field es_sp_room_date_to_wrap" hidden>
+            <label for="es_sp_room_date_to">Ends on</label>
             <input type="date" id="es_sp_room_date_to" name="date_to" value="{{ date }}">
-        </label>
+        </div>
+        <div class="es_sp_room_field">{{ time_to_select|raw }}</div>
     </div>
-    <label for="es_sp_room_reason" class="es_sp_room_reason_label">Reason <span class="es_sp_muted">(optional)</span>
+    <p class="es_sp_room_more">
+        <button type="button" class="es_sp_for_btn es_sp_room_another_day" aria-expanded="false" aria-controls="es_sp_room_date_to_wrap">Ends on another day</button>
+    </p>
+    <div class="es_sp_room_field es_sp_room_reason_field">
+        <label for="es_sp_room_reason">Reason <span class="es_sp_muted">(optional)</span></label>
         <input type="text" id="es_sp_room_reason" name="reason" maxlength="255">
-    </label>
+    </div>
     <input type="hidden" name="spaces_id" id="es_sp_room_spaces_id" value="">
 </form>
 

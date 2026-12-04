@@ -1454,3 +1454,157 @@ a.es_sp_plan_room:hover rect {
 
 /* Before the Switch, a non-admin sees this instead of the grid, and nothing else */
 .es_sp_switch_note { margin: 0; color: #4A626A; }
+
+/* -------------------------------------------------------- the Rooms form */
+
+/* Date, From, (Ends on), To on one row at desktop width, one field per line
+   on a phone. Every control the same 44px height, border and radius, so the
+   native date box matches the two selects Forms::select_drop() draws. */
+.es_sp_room_form {
+    margin: 16px 0 20px;
+    max-width: 52rem;
+}
+.es_sp_room_window {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px 16px;
+}
+@media (min-width: 640px) {
+    .es_sp_room_window { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+}
+.es_sp_room_field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+.es_sp_room_field[hidden] {
+    display: none;
+}
+.es_sp_room_form .es_sp_room_field label {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: normal;
+    text-transform: none;
+    color: #12313B;                       /* 13.9:1 */
+}
+.es_sp_room_form .es_sp_room_field input,
+.es_sp_room_form .es_sp_room_field select {
+    width: 100%;
+    max-width: 100%;
+    height: 44px;
+    margin: 0;
+    padding: 0 12px;
+    border: 1px solid #8A9BA1;            /* 3.0:1 edge against white */
+    border-radius: 10px;
+    background: #fff;
+    color: #12313B;
+    font: inherit;
+    font-size: 15px;
+    box-shadow: none;
+}
+.es_sp_room_form .es_sp_room_field input:focus-visible,
+.es_sp_room_form .es_sp_room_field select:focus-visible {
+    outline: 3px solid #084359;
+    outline-offset: 2px;
+    border-color: #1A607A;
+}
+.es_sp_room_more {
+    margin: 10px 0 14px;
+}
+.es_sp_room_another_day[aria-expanded="true"] {
+    background: #e8f2f5;
+}
+.es_sp_room_reason_field {
+    max-width: 32rem;
+}
+.es_sp_muted {
+    font-weight: 400;
+    color: #4A626A;                       /* 6.4:1 */
+}
+.es_sp_empty {
+    margin: 0;
+    padding: 14px 18px;
+    border: 1px dashed #b5c3c8;
+    border-radius: 15px;
+    color: #4A626A;
+}
+
+/* ------------------------------------------------------ the rooms to book */
+
+.es_sp_room_picks_list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 10px;
+    max-width: 52rem;
+}
+.es_sp_room_pick {
+    border: 1px solid #d4d4d4;
+    border-radius: 15px;
+    padding: 12px 18px;
+    background: #fff;
+}
+.es_sp_room_pick_head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+}
+.es_sp_room_pick_name {
+    font-family: 'Montserrat', sans-serif;
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: #084359;                       /* 10.7:1 */
+}
+.es_sp_room_pick_head .es_sp_room_book,
+.es_sp_room_pick_head .es_sp_room_busy {
+    margin-left: auto;
+}
+.es_sp_room_book {
+    min-height: 44px;
+    min-width: 88px;
+    border-radius: 10px;
+}
+.es_sp_room_busy {
+    font-size: 13px;
+    font-weight: 600;
+    color: #4A626A;
+}
+/* booked for this window: the word says so, the dimming only echoes it */
+.es_sp_room_pick.is-off {
+    background: #f4f6f7;
+}
+.es_sp_room_pick.is-off .es_sp_room_pick_name {
+    color: #4A626A;
+}
+.es_sp_chip {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 11px;
+    font-size: 11.5px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+.es_sp_chip_approval {
+    background: #FFF6E5;
+    color: #5A3E00;                       /* 9.9:1 */
+}
+.es_sp_room_day_lines {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 8px 0 0;
+    border-top: 1px solid #e6eaeb;
+    font-size: 13px;
+    color: #4A626A;
+}
+.es_sp_room_day_lines li + li {
+    margin-top: 2px;
+}
+@media (max-width: 480px) {
+    .es_sp_room_pick_head .es_sp_room_book { width: 100%; margin-left: 0; }
+}
