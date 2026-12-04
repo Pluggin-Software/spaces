@@ -777,7 +777,7 @@
 /* the Person picker is Select2 (Forms::type_ahead_select()): its box is a
    span, not the select, so it takes the same height and edge by hand */
 .es_sp_offsite_person .select2-container {
-    width: 100% !important;               /* Select2 writes an inline width */
+    max-width: 100%;
 }
 .es_sp_offsite_person .select2-container--default .select2-selection--single {
     height: 44px;
