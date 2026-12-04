@@ -12,12 +12,6 @@
   already escaped where it builds values, and print |raw.
 #}
 <div class="es_sp_page">
-{% if is_admin or is_approver %}
-    <div class="es_sp_admin">
-        {% if is_admin %}<a href="{{ links.manage }}" class="btn btn-warning"><i class="fa-solid fa-gear" aria-hidden="true"></i> Manage</a>{% endif %}
-        <a href="{{ links.approvals }}" class="btn btn-warning"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i> Approvals</a>
-    </div>
-{% endif %}
 <h2 class="es_sp_title"><i class="fa-solid fa-door-open" aria-hidden="true"></i> Rooms</h2>
 <p class="es_sp_intro">Pick a date and time, then book a free room. A room marked "Needs approval" holds the room until an approver says yes.</p>
 

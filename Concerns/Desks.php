@@ -642,7 +642,13 @@ trait Desks
             'mine'  => ['href' => $this->links['mine'] ?? '', 'label' => 'My bookings', 'icon' => 'fa-calendar-check'],
         ];
 
-        $out = '<nav class="es_sp_tabs" aria-label="Spaces">';
+        //no desks: the page opens on Rooms, and a Desks tab would only lead
+        //back there
+        if ($current !== 'desks' && !$this->inventory()->all('desk')) {
+            unset($tabs['desks']);
+        }
+
+        $out = '<div class="es_sp_tabbar"><nav class="es_sp_tabs" aria-label="Spaces">';
         foreach ($tabs as $key => $tab) {
             $is_current = $key === $current;
             $out .= '<a class="es_sp_tab' . ($is_current ? ' es_sp_tab_current' : '') . '" href="' . self::attr($tab['href']) . '"'
@@ -650,6 +656,41 @@ trait Desks
                   . '><i class="fa-solid ' . $tab['icon'] . '" aria-hidden="true"></i> ' . self::attr($tab['label']) . '</a>';
         }
 
-        return $out . '</nav>';
+        return $out . '</nav>' . $this->tools_html() . '</div>';
+    }
+
+    /**
+     * The admin and approver buttons, the same on every tab: Settings and
+     * Holidays had been on the Desks screen only and Reports on none, so a
+     * site with no desks could reach neither.
+     */
+    private function tools_html(): string
+    {
+        $tools    = [];
+        $is_admin = $this->access()->is_admin();
+
+        if ($is_admin) {
+            $tools[] = ['manage', 'fa-gear', 'Manage'];
+            $tools[] = ['holidays', 'fa-calendar-xmark', 'Holidays'];
+        }
+        if ($this->access()->is_approver()) {
+            $tools[] = ['approvals', 'fa-calendar-check', 'Approvals'];
+        }
+        if ($is_admin) {
+            $tools[] = ['reports', 'fa-chart-column', 'Reports'];
+            $tools[] = ['settings', 'fa-sliders', 'Settings'];
+        }
+
+        if (!$tools) {
+            return '';
+        }
+
+        $out = '<div class="es_sp_tools">';
+        foreach ($tools as [$route, $icon, $label]) {
+            $out .= '<a class="es_sp_tool" href="' . self::attr($this->links[$route] ?? '') . '">'
+                  . '<i class="fa-solid ' . $icon . '" aria-hidden="true"></i> ' . $label . '</a>';
+        }
+
+        return $out . '</div>';
     }
 }

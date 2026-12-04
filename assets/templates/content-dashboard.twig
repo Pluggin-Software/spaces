@@ -1,14 +1,4 @@
 <div class="es_sp_page">
-{% if is_admin %}
-    {# Both hrefs come from links[], resolved against the page this module is
-       actually attached to (Modules::module_links()). Reports is Task 12's;
-       nothing links to it yet. #}
-    <div class="es_sp_admin">
-        <a href="{{ links.holidays }}" class="btn btn-warning"><i class="fa-solid fa-calendar-xmark" aria-hidden="true"></i> Holidays Admin</a>
-        <a href="{{ links.manage }}" class="btn btn-warning"><i class="fa-solid fa-gear" aria-hidden="true"></i> Manage</a>
-        <a href="{{ links.settings }}" class="btn btn-warning"><i class="fa-solid fa-sliders" aria-hidden="true"></i> Settings</a>
-    </div>
-{% endif %}
 <h2 class="es_sp_title"><i class="fa-solid fa-chair" aria-hidden="true"></i> Desks</h2>
 
 {% if not has_desks %}

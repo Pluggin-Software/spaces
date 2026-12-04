@@ -1384,11 +1384,58 @@ a.es_sp_plan_room:hover rect {
 }
 
 /* The booking page's tab bar (rout_index(), Concerns\Desks::tabs_nav()) */
+/* The tab bar every tab shares: the tabs on the left, the admin and
+   approver tools (tools_html()) on the right, wrapping under them on a
+   phone. The rule under it belongs to the bar, so the tools sit on it too. */
+.es_sp_tabbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px 16px;
+    margin: 0 0 14px;
+    border-bottom: 1px solid #d5e3e7;
+}
 .es_sp_tabs {
     display: flex;
     gap: 4px;
-    margin: 0 0 14px;
-    border-bottom: 1px solid #d5e3e7;
+    margin: 0;
+}
+.es_sp_tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 8px auto;
+}
+.es_sp_tool {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 4px 12px;
+    border: 1px solid #c9d8dd;
+    border-radius: 10px;
+    background: #fff;
+    color: #1A607A;                       /* 7.0:1 */
+    font-size: 13.5px;
+    font-weight: 600;
+    text-decoration: none;
+}
+.es_sp_tool:hover {
+    background: #e8f2f5;
+    color: #084359;
+    text-decoration: none;
+}
+.es_sp_tool:focus-visible {
+    outline: 3px solid #084359;
+    outline-offset: 2px;
+}
+/* the theme's own "Edit page" button sits in the card's top right corner,
+   over the end of this bar */
+@media (min-width: 641px) {
+    .es_sp_tools { margin-right: 110px; }
+}
+@media (max-width: 640px) {
+    .es_sp_tools { margin-left: 0; }
 }
 .es_sp_tab {
     display: inline-flex;
@@ -1524,6 +1571,7 @@ a.es_sp_plan_room:hover rect {
     color: #4A626A;                       /* 6.4:1 */
 }
 .es_sp_empty {
+    max-width: 52rem;
     margin: 0;
     padding: 14px 18px;
     border: 1px dashed #b5c3c8;
