@@ -65,16 +65,10 @@ final class Inventory
         $room = (string) ($space['room_number'] ?? '');
         $desk = (string) ($space['desk_number'] ?? '');
 
-        // FloorPlan doesn't exist yet (Task 8 adds it) — same namespace, so
-        // this resolves with no `use` import and class_exists() answers
-        // false harmlessly until then.
-        if (class_exists(FloorPlan::class) && method_exists(FloorPlan::class, 'label')) {
-            $label = FloorPlan::label($room, $desk);
-            if (is_array($label) && array_key_exists('text', $label)) {
-                return (string) $label['text'];
-            }
-        }
-
+        // Room and desk joined by a hyphen, as Desk Reservations names a desk
+        // in the grid, in its calendar titles and on the off-site panel.
+        // FloorPlan::label() ('0101A', no separator) is the plan's own
+        // shorter label and is used only there.
         return $room . '-' . $desk;
     }
 

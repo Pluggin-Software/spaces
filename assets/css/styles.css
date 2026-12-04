@@ -864,6 +864,28 @@
 .es_sp_plan_desk.es_sp_unavailable text { fill: #4a4a4a; }               /* 8.3:1 */
 .es_sp_plan_desk.es_sp_closed rect      { fill: #eef3f5; stroke: #9db3bd; }
 .es_sp_plan_desk.es_sp_closed text      { fill: #084359; }               /* 9.6:1 */
+/* a room on the plan: a link to its booking on the Rooms tab, not a day's state */
+.es_sp_plan_roombox rect {
+    fill: #f3eefa;
+    stroke: #5b3f86;
+    stroke-width: 0.25px;
+}
+.es_sp_plan_roombox text {
+    fill: #3f2a60;                        /* 11.6:1 on #f3eefa */
+    font-size: 2.2px;
+    font-weight: 700;
+    text-anchor: middle;
+    dominant-baseline: central;
+}
+.es_sp_plan_roombox text.es_sp_plan_long {
+    font-size: 1.6px;
+}
+a.es_sp_plan_room {
+    cursor: pointer;
+}
+a.es_sp_plan_room:hover rect {
+    stroke-width: 0.6px;
+}
 /* the desk whose cell has focus in the table */
 .es_sp_plan_desk.es_sp_plan_focus rect {
     stroke: #084359;                      /* 10.7:1 */
@@ -904,7 +926,7 @@
  * meanwhile, and looks it. */
 
 .es_sp_arranging > [inert],
-[data-es-dr-pe-inert] {
+[data-es-sp-pe-inert] {
     opacity: 0.45;
 }
 /* the editor shows and hides its parts with the hidden attribute, which a
@@ -931,15 +953,18 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
-.es_sp_arranging g.es_sp_plan_desk {
+.es_sp_arranging g.es_sp_plan_desk,
+.es_sp_arranging g.es_sp_plan_roombox {
     cursor: move;
     touch-action: none;
 }
-.es_sp_arranging g.es_sp_plan_desk:focus {
+.es_sp_arranging g.es_sp_plan_desk:focus,
+.es_sp_arranging g.es_sp_plan_roombox:focus {
     outline: none;
 }
-/* the desk selected (and, by keyboard, focused): a ring that reads at any size */
-.es_sp_arranging g.es_sp_plan_desk.es_sp_plan_selected rect:not(.es_sp_plan_handle) {
+/* the desk or room selected (and, by keyboard, focused): a ring that reads at any size */
+.es_sp_arranging g.es_sp_plan_desk.es_sp_plan_selected rect:not(.es_sp_plan_handle),
+.es_sp_arranging g.es_sp_plan_roombox.es_sp_plan_selected rect:not(.es_sp_plan_handle) {
     stroke: #FBB040;
     stroke-width: 0.8px;
 }
@@ -1048,6 +1073,18 @@
     cursor: grab;
     touch-action: none;
     user-select: none;
+}
+.es_sp_pe_badge {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 0 5px;
+    border-radius: 3px;
+    background-color: #f3eefa;
+    color: #3f2a60;                       /* 11.6:1 */
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
 }
 .es_sp_plan_chip:focus-visible {
     outline: 2px solid #084359;

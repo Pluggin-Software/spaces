@@ -349,14 +349,17 @@ final class SpacesSchema
                 deleted INTEGER NOT NULL DEFAULT 0
             )',
 
-            // Mirrors web/core/assets/install/core_files.sql.
+            // Mirrors web/core/assets/install/core_files.sql. The NOT NULL
+            // columns default to '' and 0 here, as live's non-strict MySQL
+            // fills them, so a fixture can name just the file_path it is
+            // about (the floor plan tests).
             'CREATE TABLE core_files (
                 core_files_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                file_name TEXT NOT NULL,
+                file_name TEXT NOT NULL DEFAULT \'\',
                 real_file_name TEXT NULL,
                 file_path TEXT NOT NULL,
-                file_size NUMERIC NOT NULL,
-                file_type TEXT NOT NULL,
+                file_size NUMERIC NOT NULL DEFAULT 0,
+                file_type TEXT NOT NULL DEFAULT \'\',
                 deleted INTEGER NOT NULL DEFAULT 0
             )',
             'CREATE UNIQUE INDEX core_files_real_file_name_uindex ON core_files (real_file_name)',

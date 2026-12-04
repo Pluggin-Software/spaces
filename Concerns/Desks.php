@@ -11,7 +11,7 @@ use estuaries_modules\Spaces\OffSite;
  * The desk week and the booking page's tabs, moved from Desk Reservations
  * (get_current_date_range(), get_this_week_range(), week_navigator(),
  * day_of_week_array_generator(), display_form_list(), initial_week(),
- * get_week_ajax(), week_days(), viewer(), week_table(), floor_plan(),
+ * get_week_ajax(), week_days(), viewer(), week_table(),
  * first_open_column(), booking_answer(), desk_row(), desk_view(),
  * person_name(), upcoming_strip()), with `DeskReservations_desks` renamed
  * to the shared `spaces` table (Inventory::all('desk')) and
@@ -26,9 +26,8 @@ use estuaries_modules\Spaces\OffSite;
  * Forms' csrf()/attr() (Spaces::class uses Forms directly) and the private
  * json() at the bottom of Spaces.php.
  *
- * floor_plan() stays here, as a stub with no picture, until Task 8 builds
- * FloorPlan.php and the Settings keys it reads — then it moves into
- * Concerns\Plan without week_table()'s call to it changing.
+ * The floor plan under the week is Concerns\Plan's floor_plan(), handed
+ * every live space (desks and rooms).
  */
 trait Desks
 {
@@ -379,7 +378,8 @@ trait Desks
         return Templater::fill_template($this->module_path . '/assets/templates/week-table.twig', null, [
             'columns'      => $columns,
             'rows'         => $rows,
-            'plan'         => $this->floor_plan($desks_db, $rows, $columns),
+            //every live space, desks then rooms (Concerns\Plan)
+            'plan'         => $this->floor_plan($this->inventory()->all(), $rows, $columns),
             'desk_count'   => count($rows),
             'note'         => $note,
             'message'      => $message['text'] ?? null,
@@ -388,18 +388,6 @@ trait Desks
             'show_col'     => $this->first_open_column($columns),
             'offsite'      => $offsite_row,
         ]);
-    }
-
-    /**
-     * The floor plan: a stub until Task 8 builds FloorPlan.php and the
-     * Settings keys that carry the picture, its ratio, alt text, caption
-     * and text version — there is nothing to draw yet, so week-table.twig's
-     * figure/empty-state block draws nothing (`plan.image` and
-     * `plan.can_arrange` are both falsy).
-     */
-    private function floor_plan(array $desks_db, array $rows, array $columns): array
-    {
-        return ['image' => '', 'can_arrange' => false];
     }
 
     /** The column a phone opens on: today if open, else the next open day, else the first. */

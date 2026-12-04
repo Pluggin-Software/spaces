@@ -133,27 +133,31 @@
 <p id="es_sp_grid_help" class="es_sp_help">Move between desks and days with the arrow keys; Enter or Space books or cancels.</p>
 
 {#
-  The floor plan (1.13.0; drawn from saved positions 1.16.0): the site's own
-  picture with each desk placed on it, in its state for one day of this week.
-  Which day follows the table: the day of the cell with focus, or the day a
-  phone is showing. The desk whose cell has focus is ringed. Clicking a desk
-  on the plan moves to its cell in the table, which is where booking happens;
-  the plan adds no tab stop of its own.
+  The floor plan (from Desk Reservations 1.16.1; rooms added in Spaces 1.0.0):
+  the site's own picture with each desk and room placed on it. Desks show
+  their state for one day of this week. Which day follows the table: the day
+  of the cell with focus, or the day a phone is showing. The desk whose cell
+  has focus is ringed. Clicking a desk on the plan moves to its cell in the
+  table, which is where booking happens. A room is a link to its booking on
+  the Rooms tab ({links.rooms}?space={id}); it is tabindex -1, so the plan
+  still adds no tab stop of its own (the svg is one image to a screen reader,
+  and the Rooms tab is the keyboard's way to the same room).
 
   For anyone who cannot see it, the svg is one labelled image ("Office floor
-  plan, Tuesday, October 27: 14 of 19 desks free") and the desk locations are
-  written out underneath. floor_plan() builds it: the viewBox is 100 wide and
-  100 x ratio tall; data-x … data-h are the stored percents, for the editor.
+  plan, Tuesday, October 27: 14 of 19 desks free") and the locations are
+  written out underneath. floor_plan() (Concerns\Plan) builds it: the viewBox
+  is 100 wide and 100 x ratio tall; data-x … data-h are the stored percents,
+  for the editor.
 
   An admin also gets what plan-editor.js needs: the stored alt, caption and
   text in data- attributes (blank when unset), and the placed and unplaced
-  desks each in their own <template> (1.16.1), both carrying data-rank — a
-  desk's place in the Desks list (room_number, desk_number), server order,
-  which the editor uses to insert a desk taken off the plan during a session
-  where it belongs, not at the end. es_sp_plan_placed also lets the editor
-  draw a desk that already has a position from before there was any picture
-  at all, once one is added. With no picture, staff see nothing and an admin
-  an empty panel.
+  spaces each in their own <template>, both carrying data-rank — a space's
+  place in Inventory::all()'s order (desks by room_number and desk_number,
+  then rooms by name) — which the editor uses to insert a space taken off the
+  plan during a session where it belongs, not at the end, and data-kind="room"
+  on a room. es_sp_plan_placed also lets the editor draw a space that already
+  has a position from before there was any picture at all, once one is added.
+  With no picture, staff see nothing and an admin an empty panel.
 #}
 {% set day = columns[show_col - 1] %}
 {% set editor_data %}{% if plan.can_arrange %} data-caption="{{ plan.caption }}" data-text="{{ plan.text_set }}" data-alt="{{ plan.alt }}"{% endif %}{% endset %}
@@ -171,31 +175,37 @@
                 <text x="{{ d.x + d.w / 2 }}" y="{{ d.y + d.h / 2 }}"{% if d.long %} class="es_sp_plan_long"{% endif %}>{{ d.label }}</text>
             </g>
         {% endfor %}
+        {% for r in plan.rooms %}
+            <a class="es_sp_plan_room" href="{{ r.href }}" tabindex="-1" aria-label="{{ r.label }}"><g class="es_sp_plan_roombox" data-spaces-id="{{ r.id }}" data-kind="room" data-rank="{{ r.rank }}" data-x="{{ r.px }}" data-y="{{ r.py }}" data-w="{{ r.pw }}" data-h="{{ r.ph }}">
+                <rect x="{{ r.x }}" y="{{ r.y }}" width="{{ r.w }}" height="{{ r.h }}" rx="0.8"/>
+                <text x="{{ r.x + r.w / 2 }}" y="{{ r.y + r.h / 2 }}"{% if r.long %} class="es_sp_plan_long"{% endif %}>{{ r.label }}</text>
+            </g></a>
+        {% endfor %}
     </svg>
     </div>
     {% if plan.caption %}<figcaption class="es_sp_plan_caption">{{ plan.caption }}</figcaption>{% endif %}
     {% if plan.can_arrange %}<button type="button" class="btn btn-default es_sp_plan_arrange" data-plan-arrange>Arrange plan</button>{% endif %}
     {# The plan's information as text, for anyone who cannot see it. #}
     <details class="es_sp_map_text">
-        <summary>Desk locations as text</summary>
+        <summary>{% if plan.has_rooms %}Desk and room locations as text{% else %}Desk locations as text{% endif %}</summary>
         <p>{{ plan.text|nl2br }}</p>
     </details>
 </figure>
 {% elseif plan.can_arrange %}
 <div class="es_sp_plan_empty"{{ editor_data|raw }}>
-    <p>No floor plan yet. Add a picture of your office and place the desks on it.</p>
+    <p>No floor plan yet. Add a picture of your office and place the desks and rooms on it.</p>
     <button type="button" class="btn btn-default es_sp_plan_arrange" data-plan-arrange>Add a floor plan</button>
 </div>
 {% endif %}
 {% if plan.can_arrange %}
 <template id="es_sp_plan_placed">
-    {% for d in plan.desks %}
-    <li data-spaces-id="{{ d.id }}" data-rank="{{ d.rank }}" data-label="{{ d.label }}"{% if d.long %} data-long="1"{% endif %} data-x="{{ d.px }}" data-y="{{ d.py }}" data-w="{{ d.pw }}" data-h="{{ d.ph }}"></li>
+    {% for d in plan.placed %}
+    <li data-spaces-id="{{ d.id }}"{% if d.kind == 'room' %} data-kind="room"{% endif %} data-rank="{{ d.rank }}" data-label="{{ d.label }}"{% if d.long %} data-long="1"{% endif %} data-x="{{ d.px }}" data-y="{{ d.py }}" data-w="{{ d.pw }}" data-h="{{ d.ph }}"></li>
     {% endfor %}
 </template>
 <template id="es_sp_plan_unplaced">
     {% for u in plan.unplaced %}
-    <li data-spaces-id="{{ u.id }}" data-rank="{{ u.rank }}" data-label="{{ u.label }}"{% if u.long %} data-long="1"{% endif %}>{{ u.label }}</li>
+    <li data-spaces-id="{{ u.id }}"{% if u.kind == 'room' %} data-kind="room"{% endif %} data-rank="{{ u.rank }}" data-label="{{ u.label }}"{% if u.long %} data-long="1"{% endif %}>{{ u.label }}</li>
     {% endfor %}
 </template>
 {% endif %}

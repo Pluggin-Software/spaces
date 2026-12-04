@@ -47,6 +47,14 @@ trait SpacesHarness
         $this->saved_session ??= $_SESSION ?? [];
         $_SESSION = ['user_roles' => $roles, 'user' => ['user_id' => $me]];
 
+        // Called a second time in one test (a fresh start mid-test): the
+        // first call's scratch folder goes now, since tearDownSpaces() only
+        // knows the latest one.
+        if (isset($this->scratch) && is_dir($this->scratch)) {
+            self::removeScratch($this->scratch);
+        }
+        Settings::forget();
+
         $this->db = new SqliteDB();
         SpacesSchema::create($this->db);
 

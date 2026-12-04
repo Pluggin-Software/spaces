@@ -145,7 +145,7 @@ var DeskWeek = {
         this.shown = html;
         //a redraw ends Arrange plan (plan-editor.js): the editor was in the old
         //markup, and the week bar and strip it made inert are let go
-        $('[data-es-dr-pe-inert]').removeAttr('inert data-es-dr-pe-inert');
+        $('[data-es-sp-pe-inert]').removeAttr('inert data-es-sp-pe-inert');
         this.body().removeClass('es_sp_arranging').html(html);
         this.applyCol();
 

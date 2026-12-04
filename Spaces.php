@@ -23,7 +23,8 @@ use estuaries\UsersExternal;
  * stub, and an empty request surface; Task 2: Access, Inventory and the
  * Manage screen; Task 3: holidays and the standard holiday generator;
  * Task 4: the calendar seam and the Settings screen; Task 5: desk
- * bookings — the rules, the first-come claim, cancel and the holiday wipe).
+ * bookings — the rules, the first-come claim, cancel and the holiday wipe;
+ * Task 8: the floor plan, desks and rooms on one plan).
  * REQUEST_METHODS only ever grows — every later task that adds a handler
  * extends it and gives that handler its own sign-in/role check (root
  * CLAUDE.md, "POST handling"; global-constraints.md, "The request
@@ -36,6 +37,7 @@ class Spaces extends Modules implements ModulesInterface
     use Concerns\HolidayScreens;
     use Concerns\Desks;
     use Concerns\OffSiteDays;
+    use Concerns\Plan;
 
     /*
      * generate_standard_holidays is the Holidays admin screen's generator
@@ -50,6 +52,9 @@ class Spaces extends Modules implements ModulesInterface
      * all check may_use() — seeing or setting an off-site day needs a
      * Spaces role, same as booking a desk; "for someone else" on top of
      * that is admin-only (access()->is_admin()).
+     * ajax_plan_upload, ajax_plan_save and ajax_plan_discard
+     * (Concerns\Plan) are the floor plan editor's writes; all three are
+     * admin-only (access()->is_admin()).
      * Every later task that adds a handler extends this list and gives it
      * its own sign-in/role check (root CLAUDE.md, "POST handling";
      * global-constraints.md, "The request surface").
@@ -63,6 +68,9 @@ class Spaces extends Modules implements ModulesInterface
         'offsite_panel',
         'save_offsite',
         'remove_offsite',
+        'ajax_plan_upload',
+        'ajax_plan_save',
+        'ajax_plan_discard',
     ];
 
     /*
@@ -82,6 +90,36 @@ class Spaces extends Modules implements ModulesInterface
 
     /** core_settings' key for the Settings screen's calendar, moved from Desk Reservations' desk_reservations_calendar_id. */
     public const DESK_CALENDAR = 'spaces_desk_calendar';
+
+    /*
+     * The floor plan (Concerns\Plan), in core_settings: its picture, the
+     * picture's height over its width, its alt text, its caption and its
+     * text version. Desk Reservations' desk_plan_* keys, renamed.
+     */
+    public const PLAN_IMAGE = 'spaces_plan_image';
+    public const PLAN_RATIO = 'spaces_plan_ratio';
+    public const PLAN_ALT = 'spaces_plan_alt';
+    public const PLAN_CAPTION = 'spaces_plan_caption';
+    public const PLAN_TEXT = 'spaces_plan_text';
+
+    /** The upload folder the plan editor stores pictures in, and the only one ajax_plan_save() takes one from. */
+    public const PLAN_FOLDER = 'spaces-plan';
+
+    /**
+     * Desk Reservations' own plan folder. The importer re-records its
+     * picture as Spaces' plan; ajax_plan_save() never deletes a picture
+     * here, since Desk Reservations still points at it until cleanup.
+     */
+    public const OLD_PLAN_FOLDER = 'desk-plan';
+
+    /** The largest floor plan picture ajax_plan_upload() takes: 5 MB. */
+    public const PLAN_MAX_BYTES = 5242880;
+
+    /** What a floor plan picture may be, by extension and by what its bytes say it is. */
+    public const PLAN_EXTENSIONS = ['png', 'jpg', 'jpeg'];
+    public const PLAN_MIME_TYPES = ['image/png', 'image/jpeg'];
+    /** The stored name's extension, from the picture's bytes, never its name. */
+    public const PLAN_MIME_EXTENSIONS = ['image/png' => 'png', 'image/jpeg' => 'jpg'];
 
     public array $url_array;
 
@@ -111,6 +149,12 @@ class Spaces extends Modules implements ModulesInterface
     private ?Access $access_cached = null;
 
     private ?Inventory $inventory_cached = null;
+
+    /** A test's CoreUploads (a fake), set directly; never set on a real request (Concerns\Plan::uploads()). */
+    public ?\estuaries\CoreUploads $uploads_override = null;
+
+    /** A test's uploaded picture, as $_FILES would hold it; never set on a real request (Concerns\Plan::uploaded_file()). */
+    public ?array $uploaded_file_override = null;
 
     /** A test's guest lookup (a stub), set directly; never set on a real request. */
     public ?UsersExternal $users_external_override = null;
@@ -709,8 +753,9 @@ class Spaces extends Modules implements ModulesInterface
             $temp['me_id']   = $me;
             $temp['me_name'] = htmlspecialchars($this->person_name($me), ENT_QUOTES);
             $temp['upcoming'] = $this->upcoming_strip($this->default_to_me([]));
-            //Task 8 wires the floor plan; nothing to link to yet.
-            $temp['has_plan'] = false;
+            //The key's "Floor plan is under the table" link, only when there
+            //is one: with no picture the table draws no plan for #map to reach.
+            $temp['has_plan'] = trim((string) (Settings::get($this->core, self::PLAN_IMAGE) ?? '')) !== '';
         }
 
         $wrap_temp = [

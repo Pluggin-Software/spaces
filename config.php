@@ -13,6 +13,7 @@ $config = [
     'requires'            => [],
     // bare names: Core::version_asset() appends ?v={mtime}
     'css'                 => ['styles.css'],
-    'js'                  => ['javascript.js'],  // plan-editor.js (Task 8), rooms.js (Task 10), reports.js (Task 12)
+    // plan-editor.js after javascript.js: it drives DeskWeek, which javascript.js defines
+    'js'                  => ['javascript.js', 'plan-editor.js'],  // rooms.js (Task 10), reports.js (Task 12)
     // 'widget', 'quick_actions' (Task 11); 'nav_links', 'welcome', 'facts', 'badges' (Task 13)
 ];
