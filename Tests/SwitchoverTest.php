@@ -354,6 +354,36 @@ final class SwitchoverTest extends TestCase
         self::assertSame(1000, (int) $this->rows('SELECT spaces_booking_id FROM meeting_occurrences')[0]['spaces_booking_id']);
     }
 
+    /**
+     * Review follow-up: a room with no match in the import map is reported
+     * (unmatched_rooms, its own step sentence) and never falls back to the
+     * Checkout column — room_spaces_id stays NULL, so that date shows as
+     * online in Meetings until its room is set again (root CLAUDE.md's
+     * "never fall back" rule; the module's own CLAUDE.md names this as an
+     * accepted consequence).
+     */
+    public function testSwitchReportsUnmatchedRoomsAndNeverFallsBackToCheckout(): void
+    {
+        $this->page('/apps/spaces', 'Spaces');
+        $this->switchModules(['Spaces' => true]);
+
+        // Room 7 was never imported — no 'room' map row at all.
+        $this->db->exec('INSERT INTO meetings (meetings_id, room_assets_id, asset_checkout_id) VALUES (1, 7, NULL)');
+        $this->db->exec('INSERT INTO meeting_occurrences (meeting_occurrences_id, meetings_id, room_assets_id, asset_checkout_id) VALUES (5, 1, 7, NULL)');
+
+        $result = $this->switchover()->switch(28);
+        self::assertTrue($result['ok'], implode("\n", $result['steps']));
+
+        self::assertNull($this->rows('SELECT room_spaces_id FROM meetings WHERE meetings_id = 1')[0]['room_spaces_id']);
+        self::assertNull($this->rows('SELECT room_spaces_id FROM meeting_occurrences WHERE meeting_occurrences_id = 5')[0]['room_spaces_id']);
+
+        $found = array_filter(
+            $result['steps'],
+            static fn (string $s): bool => str_contains($s, 'meeting room') && str_contains($s, 'no match') && str_contains($s, 'online')
+        );
+        self::assertNotEmpty($found);
+    }
+
     /* =====================================================================
      * rollback()
      * ================================================================== */
@@ -455,6 +485,137 @@ final class SwitchoverTest extends TestCase
         self::assertSame('Jamie Lee', $row['person']);
         self::assertNotSame('', $row['starts_at']);
         self::assertNotSame('', $row['ends_at']);
+    }
+
+    /**
+     * Review follow-up: a meeting whose room was moved (or re-booked) in
+     * Spaces after the switch — its spaces_booking_id no longer matches
+     * Importer::mapped('room_booking', asset_checkout_id) — is reported
+     * under the SAME 'meetings' count as a booking made fresh in Spaces,
+     * each row saying "Make again in Checkout": the Checkout booking the
+     * importer brought over is now a stale hold at the old time.
+     */
+    public function testRollbackNamesAMeetingMovedInSpacesAsNeedingToBeMadeAgain(): void
+    {
+        $this->page('/apps/spaces', 'Spaces');
+        $this->switchModules(['Spaces' => true]);
+        $this->person(41, 'Jamie', 'Lee');
+
+        $this->importedRoom(old: 7, new: 70);
+        $this->importedRoomBooking(old: 100, new: 1000);
+        $this->db->exec(
+            "INSERT INTO meetings (meetings_id, organizer_user_id, title, room_assets_id, asset_checkout_id, starts_at, ends_at, status, deleted)
+             VALUES (1, 41, 'Standup', 7, 100, '2026-12-10 09:00:00', '2026-12-10 09:30:00', 'booked', 0)"
+        );
+
+        $switch_result = $this->switchover()->switch(28);
+        self::assertTrue($switch_result['ok'], implode("\n", $switch_result['steps']));
+        self::assertSame(1000, (int) $this->rows('SELECT spaces_booking_id FROM meetings WHERE meetings_id = 1')[0]['spaces_booking_id']);
+
+        // The organizer moved the meeting while Spaces was live: a NEW
+        // spaces_bookings row replaces the imported one in spaces_booking_id.
+        // asset_checkout_id (100, mapped to 1000) is untouched — the stale
+        // Checkout booking is now sitting at the OLD time.
+        $moved_booking = $this->roomBooking(['spaces_id' => 70], '2026-12-11 09:00:00', '2026-12-11 09:30:00', ['user_id' => 41]);
+        $this->db->exec("UPDATE meetings SET spaces_booking_id = {$moved_booking} WHERE meetings_id = 1");
+
+        $rollback_result = $this->switchover()->rollback(28);
+        self::assertTrue($rollback_result['ok'], implode("\n", $rollback_result['steps']));
+
+        self::assertSame(1, $rollback_result['made_since']['meetings']);
+        self::assertSame(0, $rollback_result['made_since']['orphaned']);
+        self::assertCount(1, $rollback_result['made_since']['rows']);
+        $row = $rollback_result['made_since']['rows'][0];
+        self::assertSame('meeting room', $row['kind']);
+        self::assertSame('Make again in Checkout', $row['action']);
+        self::assertSame('Jamie Lee', $row['person']);
+    }
+
+    /**
+     * Review follow-up: a meeting cancelled or deleted since the switch
+     * that still carries an asset_checkout_id is an orphaned Checkout hold
+     * — post-switch, Cancel/Undo release the room through Spaces, never
+     * through Checkout, so the Checkout booking the importer brought over
+     * sits there forever. Reported separately ('orphaned'), each row
+     * saying "Release in Checkout: no longer needed".
+     */
+    public function testRollbackNamesAnOrphanedCheckoutHoldFromACancelledMeeting(): void
+    {
+        $this->page('/apps/spaces', 'Spaces');
+        $this->switchModules(['Spaces' => true]);
+        $this->person(41, 'Jamie', 'Lee');
+
+        $this->importedRoom(old: 7, new: 70);
+        $this->importedRoomBooking(old: 100, new: 1000);
+        $this->db->exec(
+            "INSERT INTO meetings (meetings_id, organizer_user_id, title, room_assets_id, asset_checkout_id, starts_at, ends_at, status, deleted)
+             VALUES (1, 41, 'Standup', 7, 100, '2026-12-10 09:00:00', '2026-12-10 09:30:00', 'booked', 0)"
+        );
+
+        $switch_result = $this->switchover()->switch(28);
+        self::assertTrue($switch_result['ok'], implode("\n", $switch_result['steps']));
+
+        // Cancelled after the switch: Spaces released its own
+        // spaces_booking_id (never shown here), but nothing ever touches
+        // the Checkout-era asset_checkout_id column (100) any more.
+        $this->db->exec("UPDATE meetings SET status = 'cancelled', spaces_booking_id = NULL WHERE meetings_id = 1");
+
+        $rollback_result = $this->switchover()->rollback(28);
+        self::assertTrue($rollback_result['ok'], implode("\n", $rollback_result['steps']));
+
+        self::assertSame(0, $rollback_result['made_since']['meetings']);
+        self::assertSame(1, $rollback_result['made_since']['orphaned']);
+        self::assertCount(1, $rollback_result['made_since']['rows']);
+        $row = $rollback_result['made_since']['rows'][0];
+        self::assertSame('meeting room', $row['kind']);
+        self::assertSame('Release in Checkout: no longer needed', $row['action']);
+        self::assertSame('Jamie Lee', $row['person']);
+        self::assertSame('Standup', $row['space']);
+    }
+
+    /**
+     * Review follow-up: the same two checks apply to meeting_occurrences,
+     * which the pre-fix madeSince() never looked at at all — a cancelled
+     * series date still holding its old asset_checkout_id is just as
+     * orphaned a Checkout hold as a cancelled single meeting.
+     */
+    public function testRollbackNamesAnOrphanedCheckoutHoldFromACancelledSeriesOccurrence(): void
+    {
+        $this->page('/apps/spaces', 'Spaces');
+        $this->switchModules(['Spaces' => true]);
+        $this->person(41, 'Jamie', 'Lee');
+
+        $this->importedRoom(old: 7, new: 70);
+        $this->importedRoomBooking(old: 100, new: 1000);
+        $this->db->exec(
+            "INSERT INTO meetings (meetings_id, organizer_user_id, title, status, deleted)
+             VALUES (1, 41, 'Team sync', 'booked', 0)"
+        );
+        $this->db->exec(
+            "INSERT INTO meeting_occurrences (meeting_occurrences_id, meetings_id, room_assets_id, asset_checkout_id, starts_at, ends_at, state, deleted)
+             VALUES (5, 1, 7, 100, '2026-12-10 09:00:00', '2026-12-10 09:30:00', 'on', 0)"
+        );
+
+        $switch_result = $this->switchover()->switch(28);
+        self::assertTrue($switch_result['ok'], implode("\n", $switch_result['steps']));
+        self::assertSame(1000, (int) $this->rows('SELECT spaces_booking_id FROM meeting_occurrences WHERE meeting_occurrences_id = 5')[0]['spaces_booking_id']);
+
+        // End here cuts this date: Spaces' own booking is released and
+        // cleared, but the Checkout-era asset_checkout_id (100) is never
+        // touched by anything post-switch.
+        $this->db->exec("UPDATE meeting_occurrences SET state = 'cancelled', spaces_booking_id = NULL WHERE meeting_occurrences_id = 5");
+
+        $rollback_result = $this->switchover()->rollback(28);
+        self::assertTrue($rollback_result['ok'], implode("\n", $rollback_result['steps']));
+
+        self::assertSame(0, $rollback_result['made_since']['meetings']);
+        self::assertSame(1, $rollback_result['made_since']['orphaned']);
+        self::assertCount(1, $rollback_result['made_since']['rows']);
+        $row = $rollback_result['made_since']['rows'][0];
+        self::assertSame('meeting room', $row['kind']);
+        self::assertSame('Release in Checkout: no longer needed', $row['action']);
+        self::assertSame('Jamie Lee', $row['person']);
+        self::assertSame('Team sync', $row['space']);
     }
 
     public function testRollbackRefusesWithoutAnActiveSwitch(): void

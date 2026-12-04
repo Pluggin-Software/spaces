@@ -171,7 +171,15 @@ independently of the other; each table is checked for both columns on its
 own — Fix round 1, M8 — so a half-finished Meetings upgrade that left only
 one of the two tables with the new columns still moves what it can and
 says, in its own step sentence, which table it left alone, rather than
-querying a column that is not there); move the Spaces page into Desk
+querying a column that is not there). A room with no match in the import
+map is also counted and reported (its own step sentence, "N meeting rooms
+had no match; those dates show as online in Meetings until their room is
+set again") — `room_row()`'s own "never fall back" rule (root CLAUDE.md,
+"The room columns follow the room source") means `room_spaces_id` stays
+NULL rather than keeping the stale Checkout room, so that date's room
+genuinely has no room until someone sets one again by hand on the meeting
+or occurrence — an accepted consequence of never falling back, not a bug;
+move the Spaces page into Desk
 Reservations' place (`PAGE_BEFORE` saves `$P_s`'s own
 `parent_id`/`page_order`/`roles`, and `$P_dr`'s own `is_published` — NULL
 included — first) and repoint or retire its menu items; add two 302
@@ -234,17 +242,33 @@ not just an empty result (`DB::select()` answers `[]` for both — Fix round
 in place for a retry, rather than going on to delete them having restored
 nothing.
 
-It also reports `made_since`: desk and room bookings since `SWITCHED_AT`
-with no `desk_booking`/`room_booking` map row, and meetings whose new
-`spaces_booking_id` has no `asset_checkout_id` — bookings made in Spaces
-itself, after the switch, that are not in Desk Reservations or Checkout
-and so are not undone by rolling back. Counts only LIVE bookings
-(`deleted = 0`, `status` `booked` or `pending` — Fix round 1, I3: a
-canceled one was never going to need remaking anywhere) and, since Fix
-round 1, carries the rows themselves alongside the counts — kind (desk,
-room or meeting room), person name, space name, and Chicago-style
-starts/ends — so the screen can list exactly what to make again, by hand,
-in Desk Reservations or Checkout, not merely how many.
+It also reports `made_since`, two kinds of thing Checkout does not know
+about (review follow-up, past Fix round 2): a booking Checkout needs **made
+again** (`'meetings'` count, action `'Make again in Checkout'`) is a desk or
+room booked in Spaces itself since `SWITCHED_AT` with no
+`desk_booking`/`room_booking` map row, a meeting (or series date) whose
+`spaces_booking_id` has no `asset_checkout_id` at all (booked in Spaces
+through Meetings after the switch), OR one whose `spaces_booking_id` no
+longer equals `Importer::mapped('room_booking', asset_checkout_id)` for its
+own `asset_checkout_id` — moved or re-booked in Spaces while it was live, so
+the Checkout booking the importer brought over is now a stale hold sitting
+at the OLD time. A Checkout booking Checkout needs told to **release**
+(`'orphaned'` count, action `'Release in Checkout: no longer needed'`) is a
+meeting or series date deleted or cancelled since the switch that still
+carries an `asset_checkout_id`: post-switch, Cancel/Undo release the room
+through Spaces (`spaces_booking_id`) only — Checkout-era columns are never
+cleared (root CLAUDE.md, "The room columns follow the room source") — so the
+booking the importer brought over has nobody left to release it. Both checks
+read `meetings` AND `meeting_occurrences` (a cancelled series date is just as
+orphaned a hold as a cancelled single meeting). Counts only LIVE bookings for
+the "make again" checks (`deleted = 0`, `status` `booked` or `pending` — Fix
+round 1, I3: a canceled one was never going to need remaking anywhere), and
+carries the rows themselves alongside the counts — kind (desk, room or
+meeting room), the row's own action sentence, person name, space name (a
+cancelled meeting's own title, for an orphaned hold, since there is no live
+Spaces booking left to name a room from), and Chicago-style starts/ends — so
+the screen can list exactly what to do with each, by hand, in Desk
+Reservations or Checkout, not merely how many.
 
 A handful of smaller rules the Switch and its screen hold to: the
 Desk-Reservations-to-Spaces and the Checkout-rooms-to-Spaces URL rewrites

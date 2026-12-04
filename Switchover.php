@@ -212,6 +212,11 @@ final class Switchover
                 $steps[] = self::noun($meetings['unmatched'], 'meeting room booking', 'meeting room bookings')
                     . ' had no match and ' . ($meetings['unmatched'] === 1 ? 'keeps' : 'keep') . ' their Checkout booking.';
             }
+            if ($meetings['unmatched_rooms'] > 0) {
+                $steps[] = self::noun($meetings['unmatched_rooms'], 'meeting room', 'meeting rooms')
+                    . ' had no match; ' . ($meetings['unmatched_rooms'] === 1 ? 'that date shows' : 'those dates show')
+                    . ' as online in Meetings until its room is set again.';
+            }
         }
 
         // Step 3: the page.
@@ -265,11 +270,11 @@ final class Switchover
      * complete one. Never touches the importer's own rows or its
      * Admin/Approver grants.
      *
-     * @return array{ok:bool, steps: list<string>, made_since: array{desk:int, room:int, meetings:int, rows: list<array{kind:string, person:string, space:string, starts_at:string, ends_at:string}>}, message?:string}
+     * @return array{ok:bool, steps: list<string>, made_since: array{desk:int, room:int, meetings:int, orphaned:int, rows: list<array{kind:string, action:string, person:string, space:string, starts_at:string, ends_at:string}>}, message?:string}
      */
     public function rollback(int $actor): array
     {
-        $empty_made_since = ['desk' => 0, 'room' => 0, 'meetings' => 0, 'rows' => []];
+        $empty_made_since = ['desk' => 0, 'room' => 0, 'meetings' => 0, 'orphaned' => 0, 'rows' => []];
 
         if (!$this->actorIsSiteAdmin($actor)) {
             return ['ok' => false, 'steps' => [], 'made_since' => $empty_made_since, 'message' => 'Only a Super User or Admin may roll Spaces back.'];
@@ -359,7 +364,7 @@ final class Switchover
      * throws instead, so that failure stops this step rather than silently
      * doing nothing.
      *
-     * @return array{ok:bool, applicable?:bool, moved?:int, unmatched?:int, skipped?: list<string>, message?:string}
+     * @return array{ok:bool, applicable?:bool, moved?:int, unmatched?:int, unmatched_rooms?:int, skipped?: list<string>, message?:string}
      */
     private function rewriteMeetings(): array
     {
@@ -382,7 +387,7 @@ final class Switchover
         }
 
         if ($tables === []) {
-            return ['ok' => true, 'applicable' => false, 'moved' => 0, 'unmatched' => 0, 'skipped' => $skipped];
+            return ['ok' => true, 'applicable' => false, 'moved' => 0, 'unmatched' => 0, 'unmatched_rooms' => 0, 'skipped' => $skipped];
         }
 
         if (!$db->begin_transaction()) {
@@ -391,6 +396,7 @@ final class Switchover
 
         $moved = 0;
         $unmatched = 0;
+        $unmatched_rooms = 0;
 
         try {
             foreach ($tables as $table => $pk) {
@@ -417,6 +423,11 @@ final class Switchover
                     $moved++;
                 }
 
+                // A room with no match leaves the date with no room at all
+                // (never a Checkout fallback, root CLAUDE.md's "never
+                // fall back" rule) — that date shows online in Meetings
+                // until its room is set again by hand (an accepted
+                // consequence, module CLAUDE.md).
                 foreach ($this->readChecked(
                     "SELECT {$pk} AS id, room_assets_id FROM {$table}
                       WHERE room_assets_id IS NOT NULL AND room_spaces_id IS NULL",
@@ -425,6 +436,8 @@ final class Switchover
                     $new_room = $this->importer->mapped('room', (int) $row['room_assets_id']);
 
                     if ($new_room === null) {
+                        $unmatched_rooms++;
+
                         continue;
                     }
 
@@ -448,7 +461,7 @@ final class Switchover
             return ['ok' => false, 'message' => 'could not save the meeting room bookings'];
         }
 
-        return ['ok' => true, 'applicable' => true, 'moved' => $moved, 'unmatched' => $unmatched, 'skipped' => $skipped];
+        return ['ok' => true, 'applicable' => true, 'moved' => $moved, 'unmatched' => $unmatched, 'unmatched_rooms' => $unmatched_rooms, 'skipped' => $skipped];
     }
 
     /**
@@ -1179,18 +1192,42 @@ final class Switchover
         return ['ok' => true];
     }
 
+    /** Every room booking's own action sentence: Checkout never heard about it, either because Spaces made it or because Spaces moved it since. */
+    private const ACTION_MAKE_AGAIN = 'Make again in Checkout';
+
+    /** A meeting's (or a date's) old Checkout hold that nothing will ever release now the meeting is gone. */
+    private const ACTION_RELEASE = 'Release in Checkout: no longer needed';
+
     /**
-     * Bookings made in Spaces since the switch with no map row — so they
-     * were made there directly, never in Desk Reservations or Checkout —
-     * plus meetings whose new spaces_booking_id has no asset_checkout_id at
-     * all (made in Spaces through Meetings after the switch). Counts only
-     * LIVE bookings (deleted = 0, status booked or pending — Fix round 1,
-     * I3): a canceled one was never going to need remaking anywhere. The
-     * rows themselves (not just the counts) come back too, so the screen
-     * can list exactly what to make again, by hand, in Desk Reservations
-     * or Checkout.
+     * Two kinds of things Checkout does not know about, follow-ups to Task
+     * 15's own worked example:
      *
-     * @return array{desk:int, room:int, meetings:int, rows: list<array{kind:string, person:string, space:string, starts_at:string, ends_at:string}>}
+     * - Bookings made in Spaces since the switch with no map row (made
+     *   there directly, never in Desk Reservations or Checkout), a
+     *   meeting whose spaces_booking_id has no asset_checkout_id at all
+     *   (booked in Spaces through Meetings after the switch), AND a
+     *   meeting (or series date) whose spaces_booking_id no longer matches
+     *   Importer::mapped('room_booking', asset_checkout_id) for its own
+     *   asset_checkout_id — moved or re-booked in Spaces while it was
+     *   live, so the Checkout booking that already exists is now a stale
+     *   hold at the OLD time. All of these need Checkout given the real,
+     *   current booking — ACTION_MAKE_AGAIN.
+     * - A meeting (or series date) deleted or cancelled since the switch
+     *   that still carries an asset_checkout_id: post-switch, Cancel/Undo
+     *   release the room through Spaces (spaces_booking_id), never through
+     *   Checkout any more — Checkout-era columns are never cleared (root
+     *   CLAUDE.md, "The room columns follow the room source") — so the
+     *   booking it made back when Checkout was live sits there forever
+     *   with nobody to release it. ACTION_RELEASE.
+     *
+     * Counts only LIVE bookings (deleted = 0, status booked or pending —
+     * Fix round 1, I3) for the "make again" checks: a canceled one was
+     * never going to need remaking anywhere. The rows themselves (not just
+     * the counts) come back too, each carrying its own 'action' sentence,
+     * so the screen can list exactly what to do with each, by hand, in
+     * Desk Reservations or Checkout.
+     *
+     * @return array{desk:int, room:int, meetings:int, orphaned:int, rows: list<array{kind:string, action:string, person:string, space:string, starts_at:string, ends_at:string}>}
      */
     private function madeSince(string $switched_at): array
     {
@@ -1213,15 +1250,53 @@ final class Switchover
         ) ?: [];
 
         $meeting_rows = [];
-        if ($db->table_exists('meetings') && $db->column_exists('meetings', 'spaces_booking_id')) {
-            $meeting_rows = $db->select(
-                "SELECT b.user_id, b.users_external_id, b.starts_at, b.ends_at, s.name AS space_name
-                   FROM meetings me
-                   JOIN spaces_bookings b ON b.spaces_bookings_id = me.spaces_booking_id
+        $orphan_rows  = [];
+
+        foreach (['meetings' => 'meetings_id', 'meeting_occurrences' => 'meeting_occurrences_id'] as $table => $pk) {
+            if (!$db->table_exists($table) || !$db->column_exists($table, 'spaces_booking_id')) {
+                continue;
+            }
+
+            $is_occurrences = $table === 'meeting_occurrences';
+            $join           = $is_occurrences ? 'JOIN meetings m ON m.meetings_id = o.meetings_id' : '';
+            $alias          = $is_occurrences ? 'o' : 'me';
+            $title_col      = $is_occurrences ? 'm.title' : 'me.title';
+            $organizer_col  = $is_occurrences ? 'm.organizer_user_id' : 'me.organizer_user_id';
+            $live_clause    = $is_occurrences ? "{$alias}.deleted = 0 AND {$alias}.state <> 'cancelled'" : "{$alias}.deleted = 0 AND {$alias}.status <> 'cancelled'";
+            $gone_clause    = $is_occurrences ? "({$alias}.deleted = 1 OR {$alias}.state = 'cancelled')" : "({$alias}.deleted = 1 OR {$alias}.status = 'cancelled')";
+
+            foreach ($db->select(
+                "SELECT {$alias}.{$pk} AS id, {$alias}.asset_checkout_id, {$alias}.spaces_booking_id,
+                        b.user_id, b.users_external_id, {$alias}.starts_at, {$alias}.ends_at, s.name AS space_name
+                   FROM {$table} {$alias}
+                   {$join}
+                   JOIN spaces_bookings b ON b.spaces_bookings_id = {$alias}.spaces_booking_id
                    JOIN spaces s ON s.spaces_id = b.spaces_id
-                  WHERE me.spaces_booking_id IS NOT NULL AND me.asset_checkout_id IS NULL
+                  WHERE {$alias}.spaces_booking_id IS NOT NULL AND {$live_clause}
                     AND b.deleted = 0 AND b.status IN ('booked', 'pending')"
-            ) ?: [];
+            ) ?: [] as $row) {
+                $checkout_id = $row['asset_checkout_id'] !== null ? (int) $row['asset_checkout_id'] : null;
+
+                // No Checkout booking at all (booked fresh in Spaces), OR
+                // one that no longer matches this row's current Spaces
+                // booking (moved/re-booked while Spaces was live) — either
+                // way Checkout's own copy is wrong or missing.
+                if ($checkout_id === null
+                    || $this->importer->mapped('room_booking', $checkout_id) !== (int) $row['spaces_booking_id']
+                ) {
+                    $meeting_rows[] = $row;
+                }
+            }
+
+            foreach ($db->select(
+                "SELECT {$alias}.{$pk} AS id, {$organizer_col} AS organizer_user_id, {$title_col} AS title,
+                        {$alias}.asset_checkout_id, {$alias}.starts_at, {$alias}.ends_at
+                   FROM {$table} {$alias}
+                   {$join}
+                  WHERE {$alias}.asset_checkout_id IS NOT NULL AND {$gone_clause}"
+            ) ?: [] as $row) {
+                $orphan_rows[] = $row;
+            }
         }
 
         $rows = [];
@@ -1229,6 +1304,7 @@ final class Switchover
             foreach ($set as $r) {
                 $rows[] = [
                     'kind'      => $label,
+                    'action'    => self::ACTION_MAKE_AGAIN,
                     'person'    => $this->personName($r['user_id'] !== null ? (int) $r['user_id'] : null, $r['users_external_id'] !== null ? (int) $r['users_external_id'] : null),
                     'space'     => Inventory::label([
                         'kind'        => $space_kind,
@@ -1242,10 +1318,22 @@ final class Switchover
             }
         }
 
+        foreach ($orphan_rows as $r) {
+            $rows[] = [
+                'kind'      => 'meeting room',
+                'action'    => self::ACTION_RELEASE,
+                'person'    => $this->personName($r['organizer_user_id'] !== null ? (int) $r['organizer_user_id'] : null, null),
+                'space'     => (string) ($r['title'] ?? ''),
+                'starts_at' => self::chicagoDateTime((string) $r['starts_at']),
+                'ends_at'   => self::chicagoDateTime((string) $r['ends_at']),
+            ];
+        }
+
         return [
             'desk'     => count($desk_rows),
             'room'     => count($room_rows),
             'meetings' => count($meeting_rows),
+            'orphaned' => count($orphan_rows),
             'rows'     => $rows,
         ];
     }

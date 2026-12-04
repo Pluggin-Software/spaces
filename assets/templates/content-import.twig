@@ -26,16 +26,20 @@
                 <p>{{ flash.result.message }}</p>
             {% endif %}
             {% if flash.kind == 'rollback' and flash.result.made_since is defined
-                and (flash.result.made_since.desk or flash.result.made_since.room or flash.result.made_since.meetings) %}
+                and (flash.result.made_since.desk or flash.result.made_since.room or flash.result.made_since.meetings or flash.result.made_since.orphaned) %}
                 <p>
-                    Bookings made in Spaces since the switch
-                    ({{ flash.result.made_since.desk }} desk day{{ flash.result.made_since.desk == 1 ? '' : 's' }},
-                    {{ flash.result.made_since.room }} room{{ flash.result.made_since.room == 1 ? '' : 's' }},
-                    {{ flash.result.made_since.meetings }} meeting room{{ flash.result.made_since.meetings == 1 ? '' : 's' }})
-                    are not in Desk Reservations or Checkout. They are listed below so they can be made again there.
+                    Checkout needs attention for
+                    {{ flash.result.made_since.desk }} desk day{{ flash.result.made_since.desk == 1 ? '' : 's' }},
+                    {{ flash.result.made_since.room }} room{{ flash.result.made_since.room == 1 ? '' : 's' }} and
+                    {{ flash.result.made_since.meetings }} meeting room{{ flash.result.made_since.meetings == 1 ? '' : 's' }}
+                    made or moved in Spaces since the switch
+                    {%- if flash.result.made_since.orphaned %}, and {{ flash.result.made_since.orphaned }}
+                    old Checkout booking{{ flash.result.made_since.orphaned == 1 ? '' : 's' }} left over from a
+                    meeting since cancelled or deleted{% endif %}.
+                    Each row below says what to do.
                 </p>
                 <table class="es_sp_made_since">
-                    <thead><tr><th>Kind</th><th>Person</th><th>Space</th><th>Starts</th><th>Ends</th></tr></thead>
+                    <thead><tr><th>Kind</th><th>Person</th><th>Space</th><th>Starts</th><th>Ends</th><th>What to do</th></tr></thead>
                     <tbody>
                         {% for row in flash.result.made_since.rows %}
                             <tr>
@@ -44,6 +48,7 @@
                                 <td>{{ row.space }}</td>
                                 <td>{{ row.starts_at }}</td>
                                 <td>{{ row.ends_at }}</td>
+                                <td>{{ row.action }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>

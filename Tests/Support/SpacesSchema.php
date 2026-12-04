@@ -33,11 +33,13 @@ final class SpacesSchema
      * and the slice of Meetings' meetings/meeting_occurrences the importer
      * and Switchover (Tasks 14-17) read and write.
      *
-     * room_spaces_id and spaces_booking_id do not exist on Meetings today —
-     * they are what Meetings 1.5.0 (Task 16) adds once rooms move to
-     * Spaces — so this anticipates that schema rather than mirroring the
-     * current one, for the importer/Switchover tests that need both ends
-     * of the move visible in one harness.
+     * room_spaces_id and spaces_booking_id are real columns on Meetings as
+     * of Meetings 1.5.0 (Task 16/17, master HEAD) — this mirror is no
+     * longer ahead of the real schema for those two. Only the columns the
+     * importer/Switchover actually read or write are mirrored (not every
+     * column web/modules/Meetings/assets/install/*.sql declares), each one
+     * checked against that real install SQL by
+     * Tests\PackageTest::testBorrowedTablesMayNotInventAColumn.
      */
     public static function sources(SqliteDB $db): void
     {
@@ -500,27 +502,40 @@ final class SpacesSchema
             )',
 
             // Mirrors web/modules/Meetings/assets/install/meetings.sql,
-            // limited to the columns the importer/Switchover read, plus the
-            // room_spaces_id/spaces_booking_id columns Meetings 1.5.0
-            // (Task 16) adds — not on Meetings today; see this class's own
-            // doc comment.
+            // limited to the columns the importer/Switchover read: the room
+            // pair, plus organizer_user_id/title/starts_at/ends_at/status/
+            // deleted, which Switchover's madeSince() reads to report a
+            // moved booking or an orphaned Checkout hold. See this class's
+            // own doc comment.
             'CREATE TABLE meetings (
                 meetings_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                organizer_user_id INTEGER NULL,
+                title TEXT NULL,
                 room_assets_id INTEGER NULL,
                 asset_checkout_id INTEGER NULL,
                 room_spaces_id INTEGER NULL,
-                spaces_booking_id INTEGER NULL
+                spaces_booking_id INTEGER NULL,
+                starts_at TEXT NULL,
+                ends_at TEXT NULL,
+                status TEXT NULL,
+                deleted INTEGER NULL DEFAULT 0
             )',
 
             // Mirrors web/modules/Meetings/assets/install/meeting_occurrences.sql,
-            // limited the same way.
+            // limited the same way (state/deleted stand in for meetings'
+            // own status/deleted — an occurrence has no organizer/title of
+            // its own, read from its parent meetings row instead).
             'CREATE TABLE meeting_occurrences (
                 meeting_occurrences_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 meetings_id INTEGER NOT NULL,
                 room_assets_id INTEGER NULL,
                 asset_checkout_id INTEGER NULL,
                 room_spaces_id INTEGER NULL,
-                spaces_booking_id INTEGER NULL
+                spaces_booking_id INTEGER NULL,
+                starts_at TEXT NULL,
+                ends_at TEXT NULL,
+                state TEXT NULL,
+                deleted INTEGER NULL DEFAULT 0
             )',
         ];
     }
