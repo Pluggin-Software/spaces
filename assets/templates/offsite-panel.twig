@@ -1,0 +1,71 @@
+{#
+  Off-Site day panel (moved from Desk Reservations 1.14.0), drawn by
+  Spaces::offsite_panel_html() (Concerns\OffSiteDays) and opened in the core
+  modal by javascript.js. Everything printed bare is plain text, autoescaped;
+  picker is built and escaped by Forms::select_drop() and prints |raw. The
+  form posts through javascript.js (save_offsite / remove_offsite), which
+  repaints the week from the answer, so the week on screen is kept.
+#}
+<div id="es_sp_offsite_panel" class="es_sp_offsite_panel" data-date="{{ date }}">
+    <h2 class="es_sp_offsite_title">Off-site, {{ long }}</h2>
+
+    {% if list %}
+        <ul class="es_sp_offsite_list">
+            {% for p in list %}
+                <li{% if p.you %} class="es_sp_offsite_you"{% endif %}>
+                    <span class="es_sp_offsite_name">{{ p.name }}</span>
+                    <span class="es_sp_offsite_where">{{ p.where }}</span>
+                    {% if p.hours %}<span class="es_sp_offsite_hours">At the desk {{ p.hours }}</span>{% endif %}
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p class="es_sp_offsite_empty">Nobody is off-site this day yet.</p>
+    {% endif %}
+
+    {% if not editable %}
+        <p class="es_sp_offsite_empty">This day has passed, so it can no longer be changed.</p>
+    {% else %}
+        <form id="es_sp_offsite_form" class="es_sp_offsite_form" method="post" novalidate>
+            {{ csrf_field }}
+            <input type="hidden" name="date" value="{{ date }}">
+            <fieldset>
+                <legend>{% if has_entry %}{{ is_me ? 'Your entry' : for_name ~ "'s entry" }}{% else %}{{ is_me ? "I'm off-site" : 'Mark ' ~ for_name ~ ' off-site' }}{% endif %}</legend>
+
+                {% if picker %}<div class="es_sp_offsite_person">{{ picker|raw }}</div>{% endif %}
+
+                <label for="es_sp_off_location">Where{{ is_me ? ' will you be' : '' }}?
+                    <span class="es_sp_offsite_hint">A place or a reason, up to {{ max }} characters.</span>
+                </label>
+                <input type="text" id="es_sp_off_location" name="location" maxlength="{{ max }}" list="es_sp_off_recent"
+                       value="{{ location }}" placeholder="e.g. Field work, Horn Point Lab" required
+                       {% if error %}aria-describedby="es_sp_off_error"{% endif %}>
+                <datalist id="es_sp_off_recent">
+                    {% for r in recent %}<option value="{{ r }}"></option>{% endfor %}
+                </datalist>
+
+                {% if desk %}
+                    <div class="es_sp_offsite_desk">
+                        <p>{{ is_me ? 'You have' : for_name ~ ' has' }} desk {{ desk }} this day. When will {{ is_me ? 'you' : 'they' }} be at it?</p>
+                        <div class="es_sp_offsite_times">
+                            <label for="es_sp_off_from">At the desk from
+                                <input type="time" id="es_sp_off_from" name="desk_from" value="{{ desk_from }}" required>
+                            </label>
+                            <label for="es_sp_off_to">To
+                                <input type="time" id="es_sp_off_to" name="desk_to" value="{{ desk_to }}" required>
+                            </label>
+                        </div>
+                    </div>
+                {% endif %}
+
+                {% if error %}<p class="es_sp_message es_sp_message_error" id="es_sp_off_error" role="alert">{{ error }}</p>{% endif %}
+
+                <div class="es_sp_offsite_buttons">
+                    <button type="submit" class="es_sp_for_btn es_sp_offsite_save">Save</button>
+                    <button type="button" class="es_sp_for_btn es_sp_offsite_cancel">Cancel</button>
+                    {% if has_entry %}<button type="button" class="es_sp_for_btn es_sp_offsite_remove" id="es_sp_offsite_remove">Remove</button>{% endif %}
+                </div>
+            </fieldset>
+        </form>
+    {% endif %}
+</div>

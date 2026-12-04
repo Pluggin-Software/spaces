@@ -35,6 +35,7 @@ class Spaces extends Modules implements ModulesInterface
     use Concerns\Manage;
     use Concerns\HolidayScreens;
     use Concerns\Desks;
+    use Concerns\OffSiteDays;
 
     /*
      * generate_standard_holidays is the Holidays admin screen's generator
@@ -44,9 +45,13 @@ class Spaces extends Modules implements ModulesInterface
      * checks may_use() and, to book, may_book() for itself. week_navigator
      * (the week bar's Previous/Next/Show) and get_week_ajax (the 30-second
      * poll) are Concerns\Desks; both check signed_in() — any authenticated
-     * person may look at the grid, same as Desk Reservations. Every later
-     * task that adds a handler extends this list and gives it its own
-     * sign-in/role check (root CLAUDE.md, "POST handling";
+     * person may look at the grid, same as Desk Reservations.
+     * offsite_panel, save_offsite and remove_offsite (Concerns\OffSiteDays)
+     * all check may_use() — seeing or setting an off-site day needs a
+     * Spaces role, same as booking a desk; "for someone else" on top of
+     * that is admin-only (access()->is_admin()).
+     * Every later task that adds a handler extends this list and gives it
+     * its own sign-in/role check (root CLAUDE.md, "POST handling";
      * global-constraints.md, "The request surface").
      */
     public const REQUEST_METHODS = [
@@ -55,6 +60,9 @@ class Spaces extends Modules implements ModulesInterface
         'add_desk_booking',
         'week_navigator',
         'get_week_ajax',
+        'offsite_panel',
+        'save_offsite',
+        'remove_offsite',
     ];
 
     /*

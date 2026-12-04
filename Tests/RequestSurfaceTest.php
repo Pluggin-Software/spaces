@@ -37,7 +37,10 @@ final class RequestSurfaceTest extends TestCase
     public function testTheSurfaceIsExactlyWhatThePageUses(): void
     {
         self::assertSame(
-            ['generate_standard_holidays', 'save_settings', 'add_desk_booking', 'week_navigator', 'get_week_ajax'],
+            [
+                'generate_standard_holidays', 'save_settings', 'add_desk_booking', 'week_navigator', 'get_week_ajax',
+                'offsite_panel', 'save_offsite', 'remove_offsite',
+            ],
             Spaces::REQUEST_METHODS
         );
     }
