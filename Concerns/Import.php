@@ -9,10 +9,12 @@ use estuaries_modules\Spaces\Importer;
 /**
  * The "Bring in desks and rooms" screen: a form naming which asset type
  * holds the conference rooms (or none) and the calendar those rooms share,
- * and its submit (Importer::run()). Shown only while
- * Importer::sources_present() is true and the Switch has not happened yet
- * (spaces_live() === false, Task 15) — once switched, this screen gives way
- * to Switchover's own rollback panel.
+ * and its submit (Importer::run()). rout_import()/submit_import() check
+ * only Importer::sources_present() for now — NEITHER checks spaces_live()
+ * yet (Fix round 2, finding N6: an earlier draft of this comment said they
+ * did). It is the admin-bar link (Concerns\Desks's tools_html()) that is
+ * gated on !spaces_live() today. Task 15 must add spaces_live() refusals
+ * here too, once Switchover exists to give way to its own rollback panel.
  *
  * The result of a run — summary(), any problems, and the note to check
  * things side by side — comes back as the page's own success message

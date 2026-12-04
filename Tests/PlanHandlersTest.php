@@ -406,10 +406,11 @@ final class PlanHandlersTest extends TestCase
         $this->assertSame($oldPath, $this->settings()[Spaces::PLAN_IMAGE]);
         $this->assertSame(['text' => 'Some of the floor plan did not save. Try again in a minute.', 'type' => 'error'], $out['message']);
 
-        //the refusal is what DB recorded; cleared, or Core's destructor
-        //would log it to core_logger after the harness has gone
+        //the refusal is what DB recorded; expects_db_errors tells
+        //tearDownSpaces() this test provoked it on purpose, so it is not
+        //asserted empty before being cleared (Fix round 2, finding N5).
         $this->assertStringContainsString('refused', (string) json_encode($this->db->error_array));
-        $this->db->error_array = null;
+        $this->expects_db_errors = true;
     }
 
     /** The posted ratio, if any, is ignored; it is always read back off the file. */

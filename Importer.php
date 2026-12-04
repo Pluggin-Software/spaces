@@ -35,6 +35,19 @@ use estuaries_modules\Checkout\Checkout;
  * to a guess every time. The importer grants only [Spaces] Admin and
  * [Spaces] Approver; [Spaces] User waits for Switchover's own Switch
  * (user_grantees() names who gets it, without granting it).
+ *
+ * FIX ROUND 2 (re-review findings N1/N3/N4/N7): claimedInsert() and
+ * grantOne() now check the UPDATE/INSERT that records the map row AND the
+ * commit itself, rolling back and reporting rather than leaving a half-done
+ * write if either fails. A claim insert that fails because an earlier run
+ * left a row stuck at new_id 0 is reported by name, rather than the silent
+ * skip that still applies when the row turns out to already be properly
+ * mapped (a race with another request). begin_transaction() returning false
+ * reports one line ("the import could not start a transaction; nothing was
+ * changed") instead of every row failing silently, and $make() is run inside
+ * a try/catch that rolls back before rethrowing. oldPageUserIds() counts
+ * only published pages (an unpublished Desk Reservations page grants
+ * nobody, even with blank roles).
  */
 class Importer
 {
@@ -249,10 +262,12 @@ class Importer
         $this->importSettings();
         $this->saveChoice($room_type_id, $room_calendar);
 
+        $roles = $this->grantRoles($problems);
+
         return [
             'added'        => $added,
             'total'        => $this->totals(),
-            'roles'        => $this->grantRoles(),
+            'roles'        => $roles,
             'problems'     => $problems,
             'had_previous' => $had_previous,
         ];
@@ -349,7 +364,7 @@ class Importer
                 );
 
                 return [$new_id, false];
-            }, $problems, "Desk {$label} could not be brought in and was left for next time.");
+            }, $problems, "Desk {$label}");
 
             if ($new_id === null) {
                 continue;
@@ -404,7 +419,7 @@ class Importer
                 );
 
                 return [$new_id, false];
-            }, $problems, 'The holiday for ' . self::chicagoDate($date) . ' could not be brought in and was left for next time.');
+            }, $problems, 'The holiday for ' . self::chicagoDate($date));
 
             if ($new_id === null) {
                 continue;
@@ -471,7 +486,7 @@ class Importer
                 );
 
                 return [$new_id, false];
-            }, $problems, 'The off-site day for ' . self::chicagoDate($date) . ' could not be brought in and was left for next time.');
+            }, $problems, 'The off-site day for ' . self::chicagoDate($date));
 
             if ($new_id === null) {
                 continue;
@@ -579,7 +594,7 @@ class Importer
                 );
 
                 return [$new_id, false];
-            }, $problems, "Desk {$label}'s booking for " . self::chicagoDate($date) . ' could not be brought in and was left for next time.');
+            }, $problems, "Desk {$label}'s booking for " . self::chicagoDate($date));
 
             if ($new_id === null) {
                 continue;
@@ -635,7 +650,7 @@ class Importer
                 );
 
                 return [$new_id, false];
-            }, $problems, "Room {$label} could not be brought in and was left for next time.");
+            }, $problems, "Room {$label}");
 
             if ($new_id === null) {
                 continue;
@@ -744,7 +759,7 @@ class Importer
                 );
 
                 return [$new_id, false];
-            }, $problems, "The booking of {$label} could not be brought in and was left for next time.");
+            }, $problems, "The booking of {$label}");
 
             if ($new_id === null) {
                 continue;
@@ -845,8 +860,10 @@ class Importer
      * grants/records it itself. Every grant checks user_roles_lu first
      * (unique on user_id + user_roles_id since core 2.70.2), so a second
      * run grants nothing twice.
+     *
+     * @param list<string> $problems
      */
-    private function grantRoles(): int
+    private function grantRoles(array &$problems): int
     {
         $spaces_admin    = $this->roleId(Spaces::ROLE_ADMIN, 'Spaces');
         $spaces_approver = $this->roleId(Spaces::ROLE_APPROVER, 'Spaces');
@@ -857,11 +874,11 @@ class Importer
         $granted = 0;
 
         if ($spaces_admin > 0 && $dr_admin > 0) {
-            $granted += $this->grantHoldersOf($dr_admin, $spaces_admin);
+            $granted += $this->grantHoldersOf($dr_admin, $spaces_admin, $problems);
         }
 
         if ($spaces_approver > 0 && $car_approve > 0) {
-            $granted += $this->grantHoldersOf($car_approve, $spaces_approver);
+            $granted += $this->grantHoldersOf($car_approve, $spaces_approver, $problems);
         }
 
         return $granted;
@@ -908,12 +925,15 @@ class Importer
     }
 
     /**
-     * Every user_id who could open a live Desk Reservations page: the
-     * UNION of every core_pages row with module_id = 'DeskReservations' AND
-     * deleted = 0 (Fix round 1 finding I3: the old code read only one such
-     * page) — a page with blank roles, or roles holding '3' (Authenticated
-     * User), means every active, not-deleted account; any other page
-     * means holders of each role id it lists.
+     * Every user_id who could open a live, PUBLISHED Desk Reservations
+     * page: the UNION of every core_pages row with module_id =
+     * 'DeskReservations' AND deleted = 0 AND is_published = 1 (Fix round 1
+     * finding I3: the old code read only one such page; Fix round 2 finding
+     * N7: an unpublished page grants nobody, even one with blank roles,
+     * which would otherwise read as "everyone") — a page with blank roles,
+     * or roles holding '3' (Authenticated User), means every active,
+     * not-deleted account; any other page means holders of each role id it
+     * lists.
      *
      * @return list<int>
      */
@@ -922,7 +942,9 @@ class Importer
         $db = $this->core->db;
         $ids = [];
 
-        foreach ($db->select("SELECT roles FROM core_pages WHERE module_id = 'DeskReservations' AND deleted = 0") ?: [] as $page) {
+        foreach ($db->select(
+            "SELECT roles FROM core_pages WHERE module_id = 'DeskReservations' AND deleted = 0 AND is_published = 1"
+        ) ?: [] as $page) {
             $raw = trim((string) ($page['roles'] ?? ''));
             $role_ids = array_values(array_filter(array_map('trim', explode(',', $raw)), static fn (string $v): bool => $v !== ''));
 
@@ -947,7 +969,8 @@ class Importer
         return array_values(array_unique($ids));
     }
 
-    private function grantHoldersOf(int $source_role_id, int $target_role_id): int
+    /** @param list<string> $problems */
+    private function grantHoldersOf(int $source_role_id, int $target_role_id, array &$problems): int
     {
         $granted = 0;
 
@@ -955,7 +978,7 @@ class Importer
             'SELECT DISTINCT user_id FROM user_roles_lu WHERE user_roles_id = :role',
             ['role' => $source_role_id]
         ) ?: [] as $row) {
-            $granted += $this->grantOne((int) $row['user_id'], $target_role_id);
+            $granted += $this->grantOne((int) $row['user_id'], $target_role_id, $problems);
         }
 
         return $granted;
@@ -968,9 +991,17 @@ class Importer
      * row's own id, new_id the role id, adopted 0) in the SAME transaction
      * as the grant itself (Fix round 1 finding I3: Switchover's rollback
      * needs this to undo exactly what the importer granted). Counts only
-     * when the grant's own insert succeeded.
+     * when the grant's own insert AND its map row AND the commit all
+     * succeeded (Fix round 2 finding N1: the map insert and the commit were
+     * both unchecked) — any failure rolls the whole grant back, so a user
+     * never ends up holding a role with no map row to undo it by.
+     * begin_transaction() returning false reports once, same as
+     * claimedInsert() (Fix round 2 finding N3), rather than silently
+     * granting nothing.
+     *
+     * @param list<string> $problems
      */
-    private function grantOne(int $user_id, int $role_id): int
+    private function grantOne(int $user_id, int $role_id, array &$problems): int
     {
         if ($user_id <= 0 || $role_id <= 0) {
             return 0;
@@ -988,6 +1019,8 @@ class Importer
         }
 
         if (!$db->begin_transaction()) {
+            $this->reportTransactionProblem($problems);
+
             return 0;
         }
 
@@ -1003,18 +1036,14 @@ class Importer
             return 0;
         }
 
-        $mapped = $db->insert(
+        if (!$db->insert(
             'INSERT INTO spaces_import_map (source, old_id, new_id, imported_at, adopted) VALUES (:source, :old_id, :new_id, :at, 0)',
             ['source' => 'role_grant', 'old_id' => $urlu_id, 'new_id' => $role_id, 'at' => date('Y-m-d H:i:s')]
-        );
-
-        if (!$mapped) {
+        ) || !$db->commit()) {
             $db->roll_back();
 
             return 0;
         }
-
-        $db->commit();
 
         return 1;
     }
@@ -1046,24 +1075,34 @@ class Importer
      * (source, old_id) failing means this row is already claimed — by an
      * earlier successful run (filtered out by the caller's own $existing
      * check before this is ever reached), by another request racing this
-     * one, or by a map row a past failure left behind at new_id 0 (which,
-     * because new_id <= 0 is filtered out of every read of this table,
-     * keeps being "not yet imported" to every OTHER check while still
-     * refusing a second claim here) — and this answers null with no
-     * problem line, since nothing new happened to report.
+     * one, or by a map row a past failure left behind at new_id 0. Fix
+     * round 2 finding N1 tells these two apart rather than staying silent
+     * either way: a row still sitting at new_id <= 0 is reported by
+     * $subject as claimed by a run that never finished, so a stuck row is
+     * never silent; a row the SELECT finds at new_id > 0 (another request
+     * won the race properly, between the caller's own $existing check and
+     * this claim) stays a silent skip, since nothing went wrong.
      *
-     * $make() returns [new_id, adopted]; a new_id <= 0 rolls the whole
-     * claim back and reports $problem (when given) rather than leaving a
-     * bad map row behind, so the row is retried, not stuck, next time.
+     * $make() returns [new_id, adopted]; a new_id <= 0, or the UPDATE/commit
+     * that records it failing (Fix round 2 finding N1 — both were
+     * previously unchecked), rolls the whole claim back and reports
+     * $subject (when given) rather than leaving a bad map row behind, so
+     * the row is retried, not stuck, next time. $make() itself runs inside
+     * a try/catch that rolls back before rethrowing (Fix round 2 finding
+     * N3), so a thrown error never leaves the claim half-made.
+     * begin_transaction() returning false reports one line, not one per
+     * row (Fix round 2 finding N3).
      *
      * @param callable(): array{0:int,1:bool} $make
      * @param list<string> $problems
      */
-    private function claimedInsert(string $source, int $old_id, callable $make, array &$problems, ?string $problem = null): ?int
+    private function claimedInsert(string $source, int $old_id, callable $make, array &$problems, ?string $subject = null): ?int
     {
         $db = $this->core->db;
 
         if (!$db->begin_transaction()) {
+            $this->reportTransactionProblem($problems);
+
             return null;
         }
 
@@ -1075,30 +1114,65 @@ class Importer
         if (!$claimed) {
             $db->roll_back();
 
-            return null;
-        }
+            if ($subject !== null) {
+                $stuck = $db->select(
+                    'SELECT new_id FROM spaces_import_map WHERE source = :source AND old_id = :old_id',
+                    ['source' => $source, 'old_id' => $old_id],
+                    true
+                );
 
-        [$new_id, $adopted] = $make();
-        $new_id = (int) $new_id;
-
-        if ($new_id <= 0) {
-            $db->roll_back();
-
-            if ($problem !== null) {
-                $problems[] = $problem;
+                if ($stuck && (int) $stuck['new_id'] <= 0) {
+                    $problems[] = "{$subject} was claimed by an earlier run that never finished.";
+                }
             }
 
             return null;
         }
 
-        $db->update(
+        try {
+            [$new_id, $adopted] = $make();
+        } catch (\Throwable $e) {
+            $db->roll_back();
+
+            throw $e;
+        }
+
+        $new_id = (int) $new_id;
+
+        if ($new_id <= 0) {
+            $db->roll_back();
+
+            if ($subject !== null) {
+                $problems[] = "{$subject} could not be brought in and was left for next time.";
+            }
+
+            return null;
+        }
+
+        if (!$db->update(
             'UPDATE spaces_import_map SET new_id = :new_id, adopted = :adopted WHERE source = :source AND old_id = :old_id',
             ['new_id' => $new_id, 'adopted' => $adopted ? 1 : 0, 'source' => $source, 'old_id' => $old_id]
-        );
+        ) || !$db->commit()) {
+            $db->roll_back();
 
-        $db->commit();
+            if ($subject !== null) {
+                $problems[] = "{$subject} could not be brought in and was left for next time.";
+            }
+
+            return null;
+        }
 
         return $new_id;
+    }
+
+    /** One problem line for a begin_transaction() failure, added at most once per run (Fix round 2 finding N3) rather than once per row. */
+    private function reportTransactionProblem(array &$problems): void
+    {
+        $message = 'the import could not start a transaction; nothing was changed.';
+
+        if (!in_array($message, $problems, true)) {
+            $problems[] = $message;
+        }
     }
 
     /* =====================================================================

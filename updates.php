@@ -119,6 +119,17 @@ if (!function_exists('spaces_1_0_0_2_add_import_map_adopted_column')) {
      * own migration functions: this one only ever touches $module->db, so
      * a test can hand it a plain object carrying a FakeDB rather than a
      * real Modules instance (root CLAUDE.md, NoRealCoreInTestsTest).
+     *
+     * Fix round 2 (Task 14), finding N2: install_script()'s own result was
+     * unchecked — a failed ALTER (a locked table, a disconnect mid-run)
+     * returned the same "added" string as success, and the next run's
+     * column_exists() check would have found the column still missing with
+     * no sign anything had gone wrong. A failure now throws, which
+     * Modules::run_updates() catches (its __run_update_function__ branch
+     * wraps the call in try/catch(\Throwable)): the error is logged, the
+     * version is NOT recorded in core_updates, and the migration is
+     * attempted again on the next pass. Nothing about the success path
+     * changes — same key, same ALTER.
      */
     function spaces_1_0_0_2_add_import_map_adopted_column($module): string
     {
@@ -126,9 +137,11 @@ if (!function_exists('spaces_1_0_0_2_add_import_map_adopted_column')) {
             return 'spaces_import_map.adopted already exists';
         }
 
-        $module->db->install_script(
+        if (!$module->db->install_script(
             'ALTER TABLE spaces_import_map ADD COLUMN adopted tinyint(1) NOT NULL DEFAULT 0 AFTER imported_at'
-        );
+        )) {
+            throw new \RuntimeException('could not add spaces_import_map.adopted');
+        }
 
         return 'spaces_import_map.adopted added';
     }

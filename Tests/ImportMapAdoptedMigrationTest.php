@@ -61,4 +61,24 @@ final class ImportMapAdoptedMigrationTest extends TestCase
         self::assertSame([], $db->callsTo('install_script'), 'a column already there must never be ALTERed again');
         self::assertStringContainsString('already exists', $result);
     }
+
+    /**
+     * Fix round 2, finding N2: install_script()'s own result was unchecked
+     * — a failed ALTER used to report "added" exactly like success. It now
+     * throws, which Modules::run_updates() (web/core/classes/Modules.php,
+     * the __run_update_function__ branch) catches as \Throwable: the
+     * version is left unrecorded in core_updates, so the migration is
+     * attempted again on the next pass rather than being marked done with
+     * the column still missing.
+     */
+    public function testAFailedAlterThrowsSoTheMigrationIsNotRecordedAndCanRetry(): void
+    {
+        $db = new FakeDB();
+        $db->columnExists('spaces_import_map', 'adopted', false);
+        $db->willReturn('install_script', false);
+
+        $this->expectException(\RuntimeException::class);
+
+        spaces_1_0_0_2_add_import_map_adopted_column($this->module($db));
+    }
 }

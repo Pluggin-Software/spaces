@@ -83,9 +83,11 @@ rooms opens it to that site's own admins only, until Switchover moves
 everyone over.
 
 **Task 14 built the real import** (`Concerns\Import`'s `rout_import()` /
-`submit_import()`, admin-only, shown only while `sources_present()` is true
-and `!spaces_live()`): a screen picking which asset type holds the
-conference rooms (or **None**, remembered as such rather than re-guessed
+`submit_import()`, admin-only, checking only `sources_present()` until Task
+15 — neither checks `spaces_live()` yet; it is the admin-bar link in
+`Concerns\Desks`'s `tools_html()` that is gated on `!spaces_live()`): a
+screen picking which asset type holds the conference rooms (or **None**,
+remembered as such rather than re-guessed
 every time — the picker's "Google Calendar for these rooms" field works the
 same way, a saved blank staying blank) and the shared calendar, then
 **Bring them in** (`Importer::run()`), copying Desk Reservations' desks,

@@ -38,6 +38,16 @@ trait SpacesHarness
     /** The scratch app_root, removed in tearDownSpaces(). */
     protected string $scratch;
 
+    /**
+     * Opt-in: set true, before tearDownSpaces() runs, by a test that
+     * deliberately provokes a genuine DB failure (a SQLite trigger, a
+     * UNIQUE collision it expects) — tearDownSpaces() then skips its own
+     * assertion that $this->db->error_array is empty (Fix round 2, finding
+     * N5). Left false, an unexpected SQL error anywhere in a test now fails
+     * the test itself, rather than being silently discarded.
+     */
+    protected bool $expects_db_errors = false;
+
     private ?array $saved_session = null;
 
     /** Every route Spaces mounts under /apps/spaces/m~/…, index excepted. */
@@ -172,15 +182,25 @@ trait SpacesHarness
 
     protected function tearDownSpaces(): void
     {
-        // A test that deliberately provokes a genuine DB failure (Fix round
-        // 1's C1 tests) leaves $this->db->error_array populated; Core's
-        // real __destruct() logs it (a core_logger write this harness's
-        // database has no business receiving) and unsets it the same way —
-        // left set, the constructorless $this->core's own __destruct() does
-        // this anyway, but after $_SESSION has already been restored above
-        // on a LATER test, which is where "Undefined array key db_hits"
-        // (DB::query() incrementing a key tearDownSpaces() just cleared)
-        // was coming from.
+        // Fix round 2, finding N5: a test that did NOT set
+        // expects_db_errors = true must leave no genuine DB error behind —
+        // this used to be unset() unconditionally, which hid a real SQL
+        // failure in any test that was not specifically about provoking
+        // one. A test that deliberately provokes a genuine DB failure (Fix
+        // round 1's C1 tests, and others since) sets the flag itself,
+        // before this runs.
+        if (!$this->expects_db_errors) {
+            $errors = $this->db->error_array ?? null;
+            self::assertEmpty($errors, 'unexpected DB error(s) this test never set expects_db_errors for: ' . json_encode($errors));
+        }
+
+        // Core's real __destruct() logs a populated error_array (a
+        // core_logger write this harness's database has no business
+        // receiving) and unsets it the same way — left set, the
+        // constructorless $this->core's own __destruct() does this anyway,
+        // but after $_SESSION has already been restored below on a LATER
+        // test, which is where "Undefined array key db_hits" (DB::query()
+        // incrementing a key tearDownSpaces() just cleared) was coming from.
         unset($this->db->error_array);
 
         $_SESSION = $this->saved_session ?? [];

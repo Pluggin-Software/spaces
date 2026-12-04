@@ -248,9 +248,16 @@ final class ImporterTest extends TestCase
         $this->insertRow('user_roles', ['user_roles_id' => 60, 'role_name' => '[Car & Room] Checkout Approver', 'app_owner' => 'Checkout', 'deleted' => 0]);
     }
 
-    private function drPage(string $roles): void
+    /** A live Desk Reservations page, published by default — pass published: false for Fix round 2's N7 test. */
+    private function drPage(string $roles, bool $published = true): void
     {
-        $this->insertRow('core_pages', ['core_sites_id' => 1, 'module_id' => 'DeskReservations', 'roles' => $roles, 'deleted' => 0]);
+        $this->insertRow('core_pages', [
+            'core_sites_id' => 1,
+            'module_id'     => 'DeskReservations',
+            'roles'         => $roles,
+            'is_published'  => $published ? 1 : 0,
+            'deleted'       => 0,
+        ]);
     }
 
     private function holds(int $user_id, int $role_id): bool
@@ -447,9 +454,9 @@ final class ImporterTest extends TestCase
         $this->drRoles();
         $this->insertRow('user_roles', ['user_roles_id' => 70, 'role_name' => '[Some Dept] Staff', 'app_owner' => 'DeskReservations', 'deleted' => 0]);
 
-        $this->insertRow('core_pages', ['core_sites_id' => 1, 'module_id' => 'DeskReservations', 'roles' => '51', 'deleted' => 0]);
-        $this->insertRow('core_pages', ['core_sites_id' => 1, 'module_id' => 'DeskReservations', 'roles' => '60', 'deleted' => 0]);
-        $this->insertRow('core_pages', ['core_sites_id' => 1, 'module_id' => 'DeskReservations', 'roles' => '70', 'deleted' => 1]); // deleted: must not count
+        $this->insertRow('core_pages', ['core_sites_id' => 1, 'module_id' => 'DeskReservations', 'roles' => '51', 'is_published' => 1, 'deleted' => 0]);
+        $this->insertRow('core_pages', ['core_sites_id' => 1, 'module_id' => 'DeskReservations', 'roles' => '60', 'is_published' => 1, 'deleted' => 0]);
+        $this->insertRow('core_pages', ['core_sites_id' => 1, 'module_id' => 'DeskReservations', 'roles' => '70', 'is_published' => 1, 'deleted' => 1]); // deleted: must not count
 
         $this->grant(46, 51);
         $this->grant(47, 60);
@@ -460,6 +467,18 @@ final class ImporterTest extends TestCase
         self::assertContains(46, $grantees, 'page 1 role');
         self::assertContains(47, $grantees, 'page 2 role');
         self::assertNotContains(48, $grantees, 'a deleted page never counts');
+    }
+
+    /** Fix round 2, finding N7: an unpublished page never contributes grantees, even with blank roles — which would otherwise mean everyone. */
+    public function testAnUnpublishedPageWithBlankRolesGrantsNobody(): void
+    {
+        $this->drPage('', published: false);
+        $this->db->insert(
+            'INSERT INTO user_registry (user_id, username, user_email, active, deleted) VALUES (:id, :u, :e, 1, 0)',
+            ['id' => 81, 'u' => 'x', 'e' => 'x@example.com']
+        );
+
+        self::assertSame([], $this->importer()->user_grantees());
     }
 
     public function testTheSummaryReadsLikeASentence(): void
@@ -729,6 +748,7 @@ final class ImporterTest extends TestCase
     /** C1: a genuine insert failure leaves the row unmapped and reported, and imports none of its bookings. */
     public function testAFailedInsertLeavesTheRowUnmappedAndReportedAndSkipsItsBookings(): void
     {
+        $this->expects_db_errors = true; // the trigger-forced insert failure is genuine (Fix round 2, N5).
         $this->failInsertsInto('spaces', 'room_number', 'FAILME');
         $this->drDesk(1, 'FAILME', 'A');
         $this->drBooking(10, desk: 1, user: 28, date: $this->workday(3));
@@ -743,9 +763,15 @@ final class ImporterTest extends TestCase
         self::assertNotEmpty($result['problems']);
     }
 
-    /** C1: a map row already claimed (new_id 0, simulating a leftover claim) makes the step skip, with no duplicate. */
+    /**
+     * C1/N1: a map row already claimed (new_id 0, simulating a leftover
+     * claim) makes the step skip, with no duplicate — and, since Fix round
+     * 2 finding N1, is reported by name rather than silently skipped, so a
+     * stuck row is never invisible.
+     */
     public function testAMapRowAlreadyClaimedAtNewIdZeroIsSkippedWithNoDuplicate(): void
     {
+        $this->expects_db_errors = true; // the claim's own UNIQUE collision is genuine (Fix round 2, N5).
         $this->drDesk(1, '0101', 'A');
         $this->insertRow('spaces_import_map', [
             'source'      => 'desk',
@@ -760,11 +786,14 @@ final class ImporterTest extends TestCase
         self::assertSame(0, $result['added']['desk']);
         self::assertSame(0, (int) $this->rows('SELECT COUNT(*) AS n FROM spaces')[0]['n']);
         self::assertSame(1, (int) $this->rows("SELECT COUNT(*) AS n FROM spaces_import_map WHERE source = 'desk' AND old_id = 1")[0]['n'], 'no duplicate claim row');
+        self::assertNotEmpty($result['problems'], 'Fix round 2, N1: a stuck claim is reported, not silently skipped');
+        self::assertStringContainsString('claimed by an earlier run that never finished', $result['problems'][0]);
     }
 
     /** C1: a failed run halfway, followed by a second run, gives exactly one copy of each row. */
     public function testAFailedRunHalfwayThenASecondRunGivesExactlyOneCopyOfEachRow(): void
     {
+        $this->expects_db_errors = true; // the trigger-forced insert failure is genuine (Fix round 2, N5).
         $this->failInsertsInto('spaces', 'room_number', 'FAILME');
         $this->drDesk(1, 'FAILME', 'A');
         $this->drDesk(2, '0102', 'B');
@@ -778,6 +807,87 @@ final class ImporterTest extends TestCase
         self::assertSame(1, $second['added']['desk'], 'the one that failed is retried, not stuck');
 
         self::assertSame(2, (int) $this->rows("SELECT COUNT(*) AS n FROM spaces WHERE kind = 'desk'")[0]['n'], 'exactly one copy of each desk, no duplicates');
+    }
+
+    /** N1: the UPDATE that records new_id/adopted failing rolls the WHOLE claim back — the row's own insert (already made by $make()) goes with it, not just the map row. */
+    public function testAFailedMapUpdateRollsBackTheWholeClaimAndReportsIt(): void
+    {
+        $this->expects_db_errors = true; // the trigger-forced UPDATE failure is genuine (Fix round 2, N5).
+        $this->drDesk(1, '0101', 'A');
+        $this->db->exec(
+            "CREATE TRIGGER fail_update_spaces_import_map
+             BEFORE UPDATE ON spaces_import_map
+             WHEN NEW.source = 'desk' AND NEW.old_id = 1
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END"
+        );
+
+        $result = $this->importer()->run(null, '');
+
+        self::assertSame(0, $result['added']['desk']);
+        self::assertSame(0, (int) $this->rows('SELECT COUNT(*) AS n FROM spaces')[0]['n'], 'the desk insert rolls back too, since the update failed in the same transaction');
+        self::assertSame(0, (int) $this->rows("SELECT COUNT(*) AS n FROM spaces_import_map WHERE source = 'desk' AND old_id = 1")[0]['n'], 'the claim rolls back too, so the next run can retry');
+        self::assertNotEmpty($result['problems']);
+    }
+
+    /** N3: begin_transaction() returning false (another transaction already open) is reported once, not once per row, and nothing is written. */
+    public function testABeginTransactionFailureReportsOnceAndWritesNothing(): void
+    {
+        $this->drDesk(1, '0101', 'A');
+        $this->drDesk(2, '0102', 'B');
+        $this->drRoles();
+        $this->grant(41, 50); // [Desk Reservations] Admin holder, so grantOne() hits the same path.
+        self::assertTrue($this->db->begin_transaction(), 'opens the OUTER transaction every claim then nests into');
+
+        $result = $this->importer()->run(null, '');
+
+        $this->db->roll_back();
+
+        self::assertSame(0, $result['added']['desk']);
+        self::assertSame(0, $result['roles']);
+        self::assertSame(0, (int) $this->rows('SELECT COUNT(*) AS n FROM spaces')[0]['n']);
+        $matches = array_filter(
+            $result['problems'],
+            static fn (string $p): bool => str_contains($p, 'could not start a transaction')
+        );
+        self::assertCount(1, $matches, 'the message is reported once, not once per row or per grant');
+    }
+
+    /* =====================================================================
+     * FIX ROUND 2, FINDING N4: THE role_grant MAP ROWS
+     * ================================================================== */
+
+    /** N4: run() writes one role_grant map row per grant: old_id the new user_roles_lu row's own id, new_id the role id, adopted 0. */
+    public function testARoleGrantWritesItsOwnRoleGrantMapRow(): void
+    {
+        $this->drRoles();
+        $this->grant(41, 50); // [Desk Reservations] Admin holder -> [Spaces] Admin (900)
+
+        $this->importer()->run(null, '');
+
+        $urlu = (int) $this->rows(
+            'SELECT urlu_id FROM user_roles_lu WHERE user_id = 41 AND user_roles_id = 900'
+        )[0]['urlu_id'];
+        $map = $this->rows("SELECT old_id, new_id, adopted FROM spaces_import_map WHERE source = 'role_grant'");
+
+        self::assertCount(1, $map);
+        self::assertSame($urlu, (int) $map[0]['old_id']);
+        self::assertSame(900, (int) $map[0]['new_id']);
+        self::assertSame(0, (int) $map[0]['adopted']);
+    }
+
+    /** N4: a grant whose own role_grant map row fails to insert is rolled back entirely — no user_roles_lu row is left, and it is not counted. */
+    public function testARoleGrantWhoseMapInsertFailsRollsBackTheGrantToo(): void
+    {
+        $this->expects_db_errors = true; // the trigger-forced map insert failure is genuine (Fix round 2, N5).
+        $this->drRoles();
+        $this->grant(41, 50); // [Desk Reservations] Admin holder
+        $this->failInsertsInto('spaces_import_map', 'source', 'role_grant');
+
+        $result = $this->importer()->run(null, '');
+
+        self::assertSame(0, $result['roles']);
+        self::assertFalse($this->holds(41, 900), 'the grant rolls back when its own map row fails to insert');
+        self::assertSame(0, (int) $this->rows("SELECT COUNT(*) AS n FROM spaces_import_map WHERE source = 'role_grant'")[0]['n']);
     }
 
     /* =====================================================================
