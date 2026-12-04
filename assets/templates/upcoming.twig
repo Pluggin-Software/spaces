@@ -1,0 +1,35 @@
+{#
+  "Your upcoming bookings" (1.12.0): whoever the grid is drawn for, today
+  onward, soonest first. Show jumps the week table to the booking and puts
+  focus on its cell; Cancel cancels it. Both buttons name the booking in full
+  for a screen reader, with their visible word inside that name.
+
+  upcoming_strip() builds it and every week answer carries it, so it is
+  redrawn with the table and never disagrees with it. Strings arrive escaped from PHP and
+  are printed |raw; the rest is autoescaped (the module's config.php).
+#}
+<section class="es_sp_upcoming" id="es_sp_upcoming" aria-labelledby="es_sp_upcoming_head">
+    <h3 id="es_sp_upcoming_head" tabindex="-1">{{ title|raw }}</h3>
+    {# Reports (a later task): always the signed-in person's own, whoever the grid is for #}
+    {% if report_url %}<a class="es_sp_report_link" href="{{ report_url }}"><i class="fa-solid fa-chart-column" aria-hidden="true"></i> Your report</a>{% endif %}
+    {% if rows %}
+        <ul class="es_sp_upcoming_list">
+            {% for b in rows %}
+                <li class="es_sp_upcoming_item{% if b.today %} es_sp_upcoming_today{% endif %}">
+                    <span class="es_sp_upcoming_when">
+                        <span aria-hidden="true">{{ b.short }}</span><span class="es_sp_sr">{{ b.long }}</span>
+                        {% if b.today %}<span class="es_sp_badge">Today</span>{% endif %}
+                    </span>
+                    <span class="es_sp_upcoming_desk">{{ b.desk|raw }}</span>
+                    <span class="es_sp_upcoming_actions">
+                        <button type="button" class="es_sp_for_btn es_sp_show" data-date="{{ b.date }}" data-spaces-id="{{ b.spaces_id }}">Show<span class="es_sp_sr"> {{ b.desk|raw }} on {{ b.long }} in the table</span></button>
+                        <button type="button" class="es_sp_for_btn es_sp_cancel" data-date="{{ b.date }}" data-spaces-id="{{ b.spaces_id }}">Cancel<span class="es_sp_sr"> {{ b.desk|raw }} on {{ b.long }}</span></button>
+                    </span>
+                </li>
+            {% endfor %}
+        </ul>
+        {% if more %}<p class="es_sp_upcoming_more">More bookings further ahead are in the weeks after; use the arrows below.</p>{% endif %}
+    {% else %}
+        <p class="es_sp_upcoming_none">Nothing booked from today on. Select a free desk in the table below to book one.</p>
+    {% endif %}
+</section>

@@ -10,6 +10,7 @@ use estuaries\Modules;
 use estuaries\ModulesInterface;
 use estuaries\Settings;
 use estuaries\Templater;
+use estuaries\User;
 use estuaries\UsersExternal;
 
 /**
@@ -33,13 +34,17 @@ class Spaces extends Modules implements ModulesInterface
     use Forms;
     use Concerns\Manage;
     use Concerns\HolidayScreens;
+    use Concerns\Desks;
 
     /*
      * generate_standard_holidays is the Holidays admin screen's generator
      * form (Concerns\HolidayScreens); save_settings is the Settings
      * screen's save, below. Both make their own admin check.
      * add_desk_booking is a click on a desk (book it, or give it up); it
-     * checks may_use() and, to book, may_book() for itself. Every later
+     * checks may_use() and, to book, may_book() for itself. week_navigator
+     * (the week bar's Previous/Next/Show) and get_week_ajax (the 30-second
+     * poll) are Concerns\Desks; both check signed_in() — any authenticated
+     * person may look at the grid, same as Desk Reservations. Every later
      * task that adds a handler extends this list and gives it its own
      * sign-in/role check (root CLAUDE.md, "POST handling";
      * global-constraints.md, "The request surface").
@@ -48,6 +53,8 @@ class Spaces extends Modules implements ModulesInterface
         'generate_standard_holidays',
         'save_settings',
         'add_desk_booking',
+        'week_navigator',
+        'get_week_ajax',
     ];
 
     /*
@@ -607,24 +614,6 @@ class Spaces extends Modules implements ModulesInterface
         return $post;
     }
 
-    /**
-     * What a click answers: the outcome, and (from Task 6) the week redrawn
-     * around it. JSON {"message": {"text", "type"}, "date", "table",
-     * "strip"}. A stub until Task 6 moves week_table() and upcoming_strip()
-     * here: table and strip are empty, the message and date are real.
-     */
-    private function booking_answer(?array $message, array $view_post, ?string $date): string
-    {
-        $date = $date ?: date('Y-m-d');
-
-        return $this->json([
-            'message' => $message,
-            'date'    => $date,
-            'table'   => '',
-            'strip'   => '',
-        ]);
-    }
-
     public function process($get = [], $post = [])
     {
         return '';
@@ -650,9 +639,90 @@ class Spaces extends Modules implements ModulesInterface
         return '';
     }
 
+    /**
+     * The Spaces page: the desk week (Concerns\Desks), with a tab bar
+     * across the top to Rooms (a later task) and My bookings (a later
+     * task). The tab the page lands on is Desks when the site has any
+     * live desk, else Rooms — least friction: a site with only rooms
+     * never lands on an empty grid. Before the Switch
+     * (!spaces_live(), below), a non-admin sees only the note, and
+     * nothing else — not even the tab bar.
+     */
     public function rout_index($get = [], $post = []): string
     {
-        return '';
+        $this->set_area_flag('dashboard');
+
+        if (!$this->spaces_live() && !$this->is_admin) {
+            return '<div class="es_sp_page"><p class="es_sp_switch_note">Spaces opens here soon. Until then, keep booking where you do today.</p></div>';
+        }
+
+        $has_desks = (bool) $this->inventory()->all('desk');
+        $current   = $has_desks ? 'desks' : 'rooms';
+
+        $temp = [
+            'is_admin'  => $this->is_admin,
+            'links'     => $this->links,
+            'has_desks' => $has_desks,
+        ];
+
+        if ($has_desks) {
+            $usr = new User($this->core, $this->get, $this->post, $this->session);
+
+            $temp['desk_form'] = $this->initial_week();
+            //null, not 0: select_drop() asks isset($required), so a 0 still drew
+            //"Staff member *" — and the field is optional when booking for a guest.
+            $temp['userdrop'] = $usr->user_drop(
+                $this->session['user']['user_id'] ?? null,
+                'Staff member',
+                'user_id',
+                null,
+                select_id: 'useridd',
+                alternate_no_select_label: 'Choose a staff member'
+            );
+            $temp['user_other_email'] = $this->text_type_ahead_autocomplete(
+                'Guest email',
+                'user_other_email',
+                null,
+                'user_other_email',
+                'email',
+                extra_attributes: ['placeholder' => 'Start typing to find a guest'],
+                useclass_to_get_array: 'estuaries\\UsersExternal',
+                usemethod_to_get_array: 'ajax_get_user_by_email'
+            );
+            $temp['user_other_name'] = $this->text(
+                'Guest name',
+                'user_other_name',
+                null,
+                'user_other_name',
+                extra_attributes: ['placeholder' => 'First and last name', 'autocomplete' => 'off']
+            );
+
+            $me = $this->access()->me();
+            $temp['me_id']   = $me;
+            $temp['me_name'] = htmlspecialchars($this->person_name($me), ENT_QUOTES);
+            $temp['upcoming'] = $this->upcoming_strip($this->default_to_me([]));
+            //Task 8 wires the floor plan; nothing to link to yet.
+            $temp['has_plan'] = false;
+        }
+
+        $wrap_temp = [
+            'tabs'    => $this->tabs_nav($current),
+            'content' => Templater::fill_template($this->module_path . '/assets/templates/content-dashboard.twig', null, $temp),
+        ];
+
+        return $this->get_admin_wrapper($wrap_temp);
+    }
+
+    /**
+     * Whether Spaces is live for this site yet (the Switch). Until Task 15
+     * this always answers true, so rout_index()'s "before the Switch"
+     * branch is unreachable — Task 15 replaces this body with
+     * Switchover::live($this->core) and writes the test that exercises the
+     * false branch (testANonAdminBeforeTheSwitchSeesOnlyTheNote).
+     */
+    private function spaces_live(): bool
+    {
+        return true;
     }
 
     /** JSON as an AJAX handler answers it. Copied from Desk Reservations. */

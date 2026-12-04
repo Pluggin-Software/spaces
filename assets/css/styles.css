@@ -1,8 +1,1373 @@
 /*
- * Spaces (1.0.0): desks and rooms in one module, on a floor plan, with
- * off-site days, holidays, approvals and reports — replacing Desk
- * Reservations and Checkout's rooms.
+ * Spaces (moved from Desk Reservations' own styles.css, 1.10.6; the week
+ * table 1.11.0; the title on the redesigned modules' scale 1.13.4),
+ * es_dr_ renamed to es_sp_ throughout.
  *
- * Nothing is drawn yet (Task 1 is the scaffold); the screens that style
- * .es_spaces_* arrive in later tasks.
+ * Every rule is scoped to this module's own classes. The old sheet set `body`
+ * line-height and h1-h5 sizes with !important, which restyled the theme's own
+ * header and navigation on this page, and resized every heading on phones.
+ *
+ * Colors are the default theme's: teal #1A607A (header, buttons), navy #084359
+ * (headings), yellow #ffe69a (accent). Each desk state is a different
+ * treatment AND a word, never color alone. Measured contrast (WCAG 2.2 AA:
+ * 4.5:1 text, 3:1 edges and focus rings) is noted beside each.
  */
+
+/* ---------------------------------------------------------------- page */
+
+.es_sp_page .es_sp_admin {
+    float: right;
+    display: flex;
+    gap: 6px;
+}
+/* The title and the line under it on the scale of the redesigned modules
+   (Tasks, Asset Manager): 30px Roboto 500 at 1.15, and a 14px muted line. The
+   chair stays, a little under the text's size so it does not dominate it. */
+.es_sp_page .es_sp_title {
+    margin: 0 0 4px;
+    font-family: 'Roboto', sans-serif;
+    font-size: 30px;
+    font-weight: 500;
+    line-height: 1.15;
+    color: #12313B;
+}
+.es_sp_page .es_sp_title i,
+.es_sp_page .es_sp_title svg { font-size: .8em; margin-right: 4px; }
+.es_sp_intro {
+    margin: 0 0 16px;
+    font-size: 14px;
+    color: #4A626A;
+    max-width: 60rem;
+}
+@media (max-width: 640px) {
+    .es_sp_page .es_sp_title { font-size: 24px; }
+}
+
+/* visually hidden, still read */
+.es_sp_sr {
+    position: absolute !important;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+.es_sp_top {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 16px;
+    margin: 16px 0 20px;
+}
+@media (min-width: 768px) {
+    .es_sp_top { grid-template-columns: 1fr 1fr; }
+}
+/* a grid item will not shrink below its content without this, and the open
+   picker's fields pushed the key off the side of the page */
+.es_sp_top > * {
+    min-width: 0;
+}
+
+.es_sp_for {
+    border: 1px solid #d4d4d4;
+    border-radius: 15px;
+    padding: 12px 18px;
+    align-self: start;
+}
+/* the grid is for someone else: say so loudly enough to notice */
+.es_sp_for.es_sp_for_other {
+    background: #ffe69a;
+    border: 2px solid #8a6d00;            /* 4.9:1 against the page */
+}
+.es_sp_for_line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    margin: 0;
+    font-size: 1.05rem;
+    color: #333;                          /* 12.6:1; 10.3:1 on yellow */
+}
+#es_sp_for_name {
+    font-family: 'Montserrat', sans-serif;
+    color: #084359;                       /* 10.7:1; 8.7:1 on yellow */
+}
+#es_sp_for_kind {
+    font-size: 0.9rem;
+}
+.es_sp_for_btn {
+    min-height: 44px;
+    padding: 6px 14px;
+    border-radius: 10px;
+    border: 1px solid #1A607A;
+    background: #fff;
+    color: #1A607A;                       /* 7.0:1 */
+    font-weight: 600;
+    cursor: pointer;
+}
+.es_sp_for_btn:hover {
+    background: #e8f2f5;
+}
+.es_sp_for_btn:focus-visible {
+    outline: 3px solid #084359;
+    outline-offset: 2px;
+}
+.es_sp_for_change {
+    margin-left: auto;
+}
+.es_sp_for_btn[hidden] {
+    display: none;
+}
+.es_sp_for_panel {
+    margin-top: 12px;
+}
+.es_sp_for_panel .es_sp_who {
+    border: 0;
+    padding: 0;
+}
+.es_sp_for_done {
+    margin-top: 8px;
+}
+
+.es_sp_who {
+    border: 1px solid #d4d4d4;
+    border-radius: 15px;
+    padding: 12px 18px 6px;
+    margin: 0;
+}
+.es_sp_who legend {
+    font-family: 'Montserrat', sans-serif;
+    font-weight: 700;
+    font-size: 1.15rem;
+    color: #084359;                       /* 10.7:1 on white */
+    width: auto;
+    padding: 0 6px;
+    margin: 0;
+}
+.es_sp_or {
+    margin: 4px 0;
+    font-weight: 600;
+    color: #333;
+}
+
+.es_sp_key {
+    background: #f3f7f9;
+    border-radius: 15px;
+    padding: 12px 18px;
+    color: #1f2d33;                       /* 13.2:1 */
+}
+.es_sp_key h3 {
+    font-size: 1.15rem;
+    margin: 0 0 8px;
+}
+.es_sp_key ul {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 10px;
+}
+.es_sp_key li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0;
+}
+.es_sp_key_icons i {
+    width: 1.2em;
+    text-align: center;
+    color: #3d4a50;
+}
+.es_sp_key a {
+    color: #1A607A;                       /* 6.5:1 on #f3f7f9 */
+    text-decoration: underline;
+}
+.es_sp_swatch {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 18px;
+    border-radius: 4px;
+    font-size: 11px;
+    flex: none;
+}
+
+/* ------------------------------------------------------- your bookings
+ * "Your upcoming bookings" (1.12.0), between the top boxes and the week. */
+
+.es_sp_upcoming {
+    border: 1px solid #d4d4d4;
+    border-radius: 15px;
+    padding: 12px 18px;
+    margin: 0 0 16px;
+}
+.es_sp_upcoming h3 {
+    font-size: 1.1rem;
+    margin: 0 0 8px;
+}
+.es_sp_upcoming h3:focus-visible {
+    outline: 3px solid #084359;
+    outline-offset: 2px;
+}
+.es_sp_upcoming_list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.es_sp_upcoming_item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    border: 1px solid #d4d4d4;
+    border-radius: 10px;
+    padding: 6px 8px 6px 12px;
+    background: #fff;
+}
+.es_sp_upcoming_today {
+    background: #fff3c4;                  /* navy on it 9.6:1 */
+    border-color: #8a6d00;
+}
+.es_sp_upcoming_when {
+    font-weight: 700;
+    color: #084359;                       /* 10.7:1 */
+}
+.es_sp_upcoming_desk {
+    color: #1f2d33;
+}
+.es_sp_upcoming_actions {
+    display: flex;
+    gap: 6px;
+}
+.es_sp_upcoming .es_sp_for_btn {
+    padding: 4px 12px;
+}
+.es_sp_upcoming_more,
+.es_sp_upcoming_none {
+    margin: 8px 0 0;
+    color: #4a4a4a;                       /* 8.9:1 */
+    font-size: 0.9rem;
+}
+.es_sp_upcoming_none {
+    margin: 0;
+}
+
+/* ------------------------------------------------------ dashboard widget */
+
+.es_sp_widget_head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.es_sp_widget_head h2 {
+    margin: 0;
+}
+.es_sp_widget_head h2 a {
+    color: inherit;
+    text-decoration: none;
+}
+.es_sp_widget_head h2 a:hover {
+    text-decoration: underline;
+}
+.es_sp_widget_book {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.es_sp_widget_sub {
+    font-size: 0.95rem;
+    margin: 12px 0 4px;
+}
+.es_sp_widget_list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+.es_sp_widget_list li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid #e3e3e3;
+}
+.es_sp_widget_list li:last-child {
+    border-bottom: 0;
+}
+.es_sp_widget_when {
+    font-weight: 700;
+    color: #084359;                       /* 10.7:1 */
+    min-width: 7.5em;
+}
+.es_sp_widget_guest {
+    color: #4a4a4a;                       /* 8.9:1 */
+    font-size: 0.9em;
+}
+.es_sp_widget_more,
+.es_sp_widget_none {
+    margin: 8px 0 0;
+    color: #4a4a4a;
+}
+
+/* ---------------------------------------------------------------- week */
+
+.es_sp_weekbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #1A607A;
+    color: #fff;                          /* 7.0:1 */
+    border-radius: 15px;
+    padding: 8px;
+    margin-bottom: 14px;
+}
+.es_sp_weektitle {
+    flex: 1;
+    margin: 0;
+    text-align: center;
+    color: #fff;
+    font-size: 1.25rem;
+}
+.es_sp_weeknav {
+    min-width: 44px;
+    min-height: 44px;
+    border: 1px solid #fff;               /* 7.0:1 against the bar */
+    border-radius: 10px;
+    background: transparent;
+    color: #fff;
+    font-size: 1.1rem;
+    cursor: pointer;
+}
+.es_sp_weeknav:hover {
+    background: #154e63;
+}
+.es_sp_weeknav:focus-visible {
+    outline: 3px solid #ffe69a;           /* 5.7:1 against the bar */
+    outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------- table
+ * Desks down the side, days across the top (1.11.0). The header row sticks
+ * while the desks scroll under it; on a phone one day's column shows at a
+ * time, chosen with the day buttons. */
+
+.es_sp_tablescroll {
+    border: 1px solid #d4d4d4;
+    border-radius: 15px;
+}
+@media (min-width: 768px) and (max-width: 991px) {
+    /* six columns can be wider than this; scroll sideways rather than squash */
+    .es_sp_tablescroll { overflow-x: auto; }
+}
+.es_sp_table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+    min-width: 640px;
+}
+.es_sp_table th,
+.es_sp_table td {
+    vertical-align: middle;
+}
+
+.es_sp_table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: #fff;
+    border-bottom: 3px solid #1A607A;
+    padding: 8px 6px;
+    font-family: 'Montserrat', sans-serif;
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: #084359;                       /* 10.7:1 */
+    text-align: left;
+}
+.es_sp_table thead th:first-child { border-top-left-radius: 15px; }
+.es_sp_table thead th:last-child { border-top-right-radius: 15px; }
+.es_sp_table .es_sp_deskcol {
+    width: 11.5rem;
+}
+.es_sp_colhead .es_sp_colname {
+    display: block;
+}
+.es_sp_colhead.es_sp_today {
+    background: #ffe69a;                  /* navy on yellow 8.7:1 */
+}
+.es_sp_colhead.es_sp_past {
+    background: #f5f5f5;
+    color: #555;                          /* 6.8:1 */
+}
+.es_sp_badge {
+    display: inline-block;
+    font-family: 'Open Sans', sans-serif;
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    background: #084359;
+    color: #fff;                          /* 10.7:1 */
+    border-radius: 999px;
+    padding: 1px 7px;
+    margin-top: 2px;
+}
+.es_sp_badge_past {
+    background: #555;                     /* 7.5:1 */
+}
+.es_sp_count {
+    display: block;
+    font-family: 'Open Sans', sans-serif;
+    font-weight: 400;
+    font-size: 0.78rem;
+    color: #4a4a4a;                       /* 8.9:1; 7.2:1 on yellow */
+    margin-top: 2px;
+}
+
+.es_sp_table tbody tr > * {
+    border-bottom: 1px solid #e3e3e3;
+}
+.es_sp_table tbody tr:last-child > * {
+    border-bottom: 0;
+}
+.es_sp_deskhead {
+    text-align: left;
+    font-weight: 400;
+    padding: 6px 10px;
+    background: #fbfcfd;
+}
+.es_sp_desk_name {
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: #1f2d33;
+}
+.es_sp_features {
+    color: #3d4a50;                       /* 9.2:1 */
+    font-size: 0.78rem;
+    margin-left: 6px;
+    white-space: nowrap;
+}
+.es_sp_features i {
+    margin-left: 3px;
+}
+.es_sp_owner {
+    display: block;
+    font-size: 0.78rem;
+    color: #4a4a4a;
+}
+
+.es_sp_cell {
+    padding: 3px;
+}
+.es_sp_closed {
+    background: #eef3f5;
+    color: #084359;                       /* 9.6:1 */
+    font-size: 0.8rem;
+    font-weight: 700;
+    text-align: center;
+}
+
+/* ---------------------------------------------------------------- desk */
+
+.es_sp_desk {
+    display: block;
+    width: 100%;
+    min-height: 44px;                     /* target size */
+    text-align: left;
+    font: inherit;
+    font-size: 0.85rem;
+    line-height: 1.25;
+    border-radius: 8px;
+    padding: 6px 8px;
+    cursor: pointer;
+    background: #fff;
+    color: #1f2d33;
+    border: 1px solid #1A607A;
+    overflow-wrap: anywhere;
+}
+.es_sp_desk[aria-disabled="true"] {
+    cursor: default;
+}
+.es_sp_desk:focus-visible {
+    outline: 3px solid #084359;           /* 10.7:1 against the page */
+    outline-offset: 1px;
+    position: relative;
+    z-index: 1;
+}
+
+/* free: white, light teal outline, "Free" in teal at normal weight, so the
+   desks somebody is in stand out from the many that are empty (1.13.10) */
+.es_sp_free,
+.es_sp_swatch.es_sp_free {
+    background: #fff;
+    border: 1px solid #6f95a3;            /* edge 3.2:1 */
+}
+.es_sp_desk.es_sp_free {
+    color: #1A607A;                       /* 7.0:1 */
+}
+.es_sp_desk.es_sp_free:hover:not([aria-disabled="true"]) {
+    background: #e8f2f5;                  /* teal on it 6.2:1 */
+}
+
+/* mine: solid teal, white text, a check */
+.es_sp_mine,
+.es_sp_swatch.es_sp_mine {
+    background: #1A607A;
+    border: 1px solid #1A607A;
+    color: #fff;                          /* 7.0:1 */
+}
+.es_sp_desk.es_sp_mine {
+    font-weight: 700;
+}
+.es_sp_desk.es_sp_mine:hover:not([aria-disabled="true"]) {
+    background: #154e63;                  /* 9.1:1 */
+}
+
+/* taken: solid light blue, a complement to mine's teal, the name in bold
+   dark navy. Far lighter than mine (4.2:1 between them), and mine also
+   carries a check. */
+.es_sp_taken,
+.es_sp_assigned-in,
+.es_sp_swatch.es_sp_taken {
+    background: #a2cedf;
+    border: 1px solid #a2cedf;
+    color: #082733;                       /* 9.2:1 */
+    font-weight: 700;
+}
+.es_sp_assigned-in {
+    border: 2px dashed #082733;
+}
+
+/* someone's assigned desk, not in today: dashed outline */
+.es_sp_assigned,
+.es_sp_swatch.es_sp_assigned {
+    background: #fff;
+    border: 2px dashed #6b6b6b;           /* 5.3:1 */
+    color: #333;                          /* 12.6:1 */
+}
+
+/* free, but the person has an assigned desk elsewhere */
+.es_sp_unavailable {
+    background: #f7f7f7;
+    border: 1px solid #767676;
+    color: #4a4a4a;                       /* 8.3:1 */
+}
+
+/* a day that is over: readable, plainly not actionable */
+.es_sp_cell.es_sp_past .es_sp_desk {
+    background: #fafafa;
+    border-color: #bdbdbd;
+    color: #555;                          /* 7.1:1 */
+    font-weight: 400;
+}
+
+/* ------------------------------------------------------------ off-site
+   The Off-Site row (1.14.0): yellow is "you", beige is others, dashed is
+   empty. Each state is also a word, never color alone. */
+
+.es_sp_offrow > * {
+    border-top: 2px solid #1A607A;
+}
+.es_sp_offhead {
+    background: #f4efe2;
+}
+.es_sp_desk.es_sp_off-add {
+    background: #fff;
+    border: 1px dashed #8a6d00;           /* edge 4.9:1 */
+    color: #4d3d00;                       /* 10.4:1 */
+}
+.es_sp_desk.es_sp_off-add:hover:not([aria-disabled="true"]) {
+    background: #f4efe2;
+}
+.es_sp_desk.es_sp_off-some {
+    background: #f4efe2;
+    border: 1px solid #8a6d00;
+    color: #4d3d00;                       /* 9.2:1 on beige */
+    font-weight: 700;
+}
+.es_sp_desk.es_sp_off-you {
+    background: #ffe69a;
+    border: 2px solid #8a6d00;
+    color: #4d3d00;                       /* 8.6:1 on yellow */
+    font-weight: 700;
+}
+.es_sp_desk.es_sp_off-none {
+    background: #f7f7f7;
+    border: 1px solid #d4d4d4;
+    color: #4a4a4a;
+}
+.es_sp_offnames,
+.es_sp_hours {
+    display: block;
+    font-weight: 400;
+    font-size: 0.74rem;
+}
+
+/* the day panel */
+.es_sp_offsite_panel {
+    display: grid;
+    gap: 14px;
+}
+.es_sp_offsite_title {
+    font-family: 'Montserrat', sans-serif;
+    font-size: 1.1rem;
+    color: #084359;
+    margin: 0;
+}
+.es_sp_offsite_list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid #d4d4d4;
+    border-radius: 10px;
+}
+.es_sp_offsite_list li {
+    display: grid;
+    gap: 1px;
+    padding: 9px 12px;
+    border-bottom: 1px solid #e3e3e3;
+}
+.es_sp_offsite_list li:last-child {
+    border-bottom: 0;
+}
+.es_sp_offsite_you {
+    background: #fffbea;
+}
+.es_sp_offsite_name {
+    font-weight: 700;
+}
+.es_sp_offsite_hours,
+.es_sp_offsite_hint,
+.es_sp_offsite_empty {
+    font-size: 0.82rem;
+    color: #4a4a4a;                       /* 8.9:1 */
+}
+.es_sp_offsite_form fieldset {
+    display: grid;
+    gap: 10px;
+    border: 1px solid #d4d4d4;
+    border-radius: 10px;
+    padding: 12px 14px 14px;
+}
+.es_sp_offsite_form legend {
+    font-family: 'Montserrat', sans-serif;
+    font-weight: 700;
+    color: #084359;
+}
+.es_sp_offsite_hint {
+    display: block;
+    font-weight: 400;
+}
+.es_sp_offsite_desk {
+    background: #f3f7f9;
+    border-radius: 8px;
+    padding: 10px 12px;
+}
+.es_sp_offsite_desk p {
+    margin: 0 0 8px;
+}
+.es_sp_offsite_times {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+.es_sp_offsite_buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+.es_sp_offsite_remove {
+    margin-left: auto;
+    border-color: #a3261b;
+    color: #a3261b;                       /* 6.4:1 */
+}
+
+.es_sp_desk[aria-busy="true"] {
+    background-image: repeating-linear-gradient(-45deg, transparent 0 8px, rgba(26, 96, 122, 0.10) 8px 16px);
+}
+
+.es_sp_notemark {
+    display: block;
+    font-size: 0.75rem;
+    color: #4a4a4a;                       /* 8.6:1 */
+    font-style: italic;
+}
+.es_sp_notes {
+    margin: 12px 4px 0;
+    font-size: 0.85rem;
+}
+.es_sp_notes h4 {
+    font-size: 1rem;
+    margin: 0 0 4px;
+}
+.es_sp_notes dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 4px 12px;
+    margin: 0;
+}
+.es_sp_notes dt {
+    font-weight: 700;
+}
+.es_sp_notes dd {
+    margin: 0;
+    color: #333;
+}
+.es_sp_map_text summary:focus-visible,
+.es_sp_key a:focus-visible {
+    outline: 3px solid #084359;           /* 10.7:1 */
+    outline-offset: 2px;
+    border-radius: 3px;
+}
+.es_sp_help {
+    font-size: 0.8rem;
+    color: #4a4a4a;
+    margin: 6px 4px 0;
+}
+
+/* ---------------------------------------------------------------- phone
+ * One day at a time: the day buttons pick the column, and the others are
+ * hidden (display: none takes them out of the accessibility tree too). */
+
+.es_sp_daypick {
+    display: none;
+}
+@media (max-width: 767px) {
+    .es_sp_daypick {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 0 0 10px;
+    }
+    .es_sp_daybtn {
+        flex: 1 1 auto;
+        min-height: 44px;
+        border-radius: 10px;
+        border: 1px solid #1A607A;
+        background: #fff;
+        color: #1A607A;                   /* 7.0:1 */
+        font-weight: 600;
+        cursor: pointer;
+    }
+    .es_sp_daybtn[aria-pressed="true"] {
+        background: #1A607A;
+        color: #fff;                      /* 7.0:1 */
+    }
+    .es_sp_daybtn:focus-visible {
+        outline: 3px solid #084359;
+        outline-offset: 2px;
+    }
+    .es_sp_table {
+        min-width: 0;
+    }
+    .es_sp_table .es_sp_deskcol {
+        width: 50%;
+    }
+    .es_sp_table[data-show-col="1"] [data-col]:not([data-col="1"]),
+    .es_sp_table[data-show-col="2"] [data-col]:not([data-col="2"]),
+    .es_sp_table[data-show-col="3"] [data-col]:not([data-col="3"]),
+    .es_sp_table[data-show-col="4"] [data-col]:not([data-col="4"]),
+    .es_sp_table[data-show-col="5"] [data-col]:not([data-col="5"]) {
+        display: none;
+    }
+}
+
+/* Feedback above the week table: "Reservation Saved", "Reservation Removed",
+   and the failure and refusal cases. Module-scoped rather than Bootstrap's
+   .alert because this theme redefines several Bootstrap class names. Also
+   read aloud: javascript.js copies it into the page's live region. */
+.es_sp_message {
+    padding: 6px 8px;
+    margin: 0 0 8px;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    line-height: 1.3;
+}
+.es_sp_message:focus {
+    outline: 3px solid #084359;
+    outline-offset: 2px;
+}
+.es_sp_message_success {
+    background-color: #d8f0dc;
+    border: 1px solid #2e7d3b;
+    color: #17591f;                       /* 7.0:1 */
+}
+.es_sp_message_error {
+    background-color: #f8dcdc;
+    border: 1px solid #a33a3a;
+    color: #7a1c1c;                       /* 8.1:1 */
+}
+/* Nothing went wrong and nothing changed: "already booked for them". */
+.es_sp_message_info {
+    background-color: #dcebf8;
+    border: 1px solid #2f6aa0;
+    color: #1c4a7a;                       /* 7.5:1 */
+}
+
+/* ---------------------------------------------------------- floor plan
+ * The site's own picture with the desks drawn over it as SVG (1.13.0; from
+ * saved positions 1.16.0), each desk in its state for the day the table is
+ * on, in the same treatments as the table's cells. The viewBox is 100 units
+ * wide, so sizes inside the svg are in those units, not screen pixels. */
+
+.es_sp_plan_fig {
+    margin: 24px 0 0;
+}
+.es_sp_plan_head {
+    font-size: 1.05rem;
+    margin: 0 0 8px;
+}
+.es_sp_plan {
+    display: block;
+    width: 100%;
+    max-width: 900px;
+    height: auto;
+    font-family: 'Open Sans', sans-serif;
+}
+.es_sp_plan_wrap {
+    max-width: 900px;
+}
+.es_sp_plan_desk rect {
+    stroke-width: 0.25px;
+}
+.es_sp_plan_desk text {
+    font-size: 2.2px;
+    font-weight: 700;
+    text-anchor: middle;
+    dominant-baseline: central;
+}
+.es_sp_plan_desk text.es_sp_plan_long {
+    font-size: 1.6px;
+}
+.es_sp_plan_desk[data-spaces-id]:not([data-spaces-id="0"]) {
+    cursor: pointer;
+}
+.es_sp_plan_desk.es_sp_free rect        { fill: #fff;    stroke: #6f95a3; }
+.es_sp_plan_desk.es_sp_free text        { fill: #1A607A; }               /* 7.0:1 */
+.es_sp_plan_desk.es_sp_mine rect        { fill: #1A607A; stroke: #1A607A; }
+.es_sp_plan_desk.es_sp_mine text        { fill: #fff; }                  /* 7.0:1 */
+.es_sp_plan_desk.es_sp_taken rect,
+.es_sp_plan_desk.es_sp_assigned-in rect { fill: #a2cedf; stroke: #a2cedf; }
+.es_sp_plan_desk.es_sp_assigned-in rect { stroke: #082733; stroke-dasharray: 1 0.6; }
+.es_sp_plan_desk.es_sp_taken text,
+.es_sp_plan_desk.es_sp_assigned-in text { fill: #082733; }               /* 9.2:1 */
+.es_sp_plan_desk.es_sp_assigned rect    { fill: #fff;    stroke: #6b6b6b; stroke-dasharray: 1 0.6; }
+.es_sp_plan_desk.es_sp_assigned text    { fill: #333; }                  /* 12.6:1 */
+.es_sp_plan_desk.es_sp_unavailable rect { fill: #f7f7f7; stroke: #767676; }
+.es_sp_plan_desk.es_sp_unavailable text { fill: #4a4a4a; }               /* 8.3:1 */
+.es_sp_plan_desk.es_sp_closed rect      { fill: #eef3f5; stroke: #9db3bd; }
+.es_sp_plan_desk.es_sp_closed text      { fill: #084359; }               /* 9.6:1 */
+/* the desk whose cell has focus in the table */
+.es_sp_plan_desk.es_sp_plan_focus rect {
+    stroke: #084359;                      /* 10.7:1 */
+    stroke-width: 0.8px;
+}
+/* Arrange plan, under the plan; and, with no picture yet, the admin's panel */
+.es_sp_plan_arrange {
+    margin-top: 8px;
+}
+.es_sp_plan_empty {
+    margin: 24px 0 0;
+    max-width: 900px;
+    padding: 20px;
+    border: 1px dashed #9db3bd;
+    border-radius: 6px;
+    background-color: #f7fafb;
+}
+.es_sp_plan_empty p {
+    margin: 0 0 10px;
+}
+.es_sp_plan_caption {
+    font-size: 0.85rem;
+    color: #4a4a4a;
+    margin: 6px 0 0;
+}
+.es_sp_map_text {
+    margin-top: 6px;
+}
+.es_sp_map_text summary {
+    color: #1A607A;
+    cursor: pointer;
+    text-decoration: underline;
+}
+
+/* ------------------------------------------- Arrange plan (1.16.0)
+ * plan-editor.js: #es_sp_weekbody gets es_sp_arranging, and the editor panel
+ * sits beside the plan (under it below 768px). The rest of the week is inert
+ * meanwhile, and looks it. */
+
+.es_sp_arranging > [inert],
+[data-es-dr-pe-inert] {
+    opacity: 0.45;
+}
+/* the editor shows and hides its parts with the hidden attribute, which a
+   display rule below would otherwise override */
+.es_sp_plan_editor [hidden] {
+    display: none;
+}
+.es_sp_arranging .es_sp_plan_fig {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 8px 20px;
+    align-items: start;
+}
+.es_sp_arranging .es_sp_plan_head {
+    grid-column: 1 / -1;
+}
+.es_sp_arranging .es_sp_plan_caption,
+.es_sp_arranging .es_sp_plan_arrange,
+.es_sp_arranging .es_sp_map_text {
+    display: none;
+}
+@media (max-width: 767px) {
+    .es_sp_arranging .es_sp_plan_fig {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+.es_sp_arranging g.es_sp_plan_desk {
+    cursor: move;
+    touch-action: none;
+}
+.es_sp_arranging g.es_sp_plan_desk:focus {
+    outline: none;
+}
+/* the desk selected (and, by keyboard, focused): a ring that reads at any size */
+.es_sp_arranging g.es_sp_plan_desk.es_sp_plan_selected rect:not(.es_sp_plan_handle) {
+    stroke: #FBB040;
+    stroke-width: 0.8px;
+}
+.es_sp_plan_handle {
+    fill: #084359;
+    stroke: #fff;
+    stroke-width: 0.2px;
+    cursor: nwse-resize;
+}
+.es_sp_pe_none {
+    margin: 0;
+    padding: 40px 16px;
+    border: 1px dashed #9db3bd;
+    border-radius: 6px;
+    background-color: #f7fafb;
+    text-align: center;
+    color: #4a4a4a;
+}
+.es_sp_plan_editor {
+    padding: 14px 16px;
+    border: 1px solid #c9d8de;
+    border-radius: 6px;
+    background-color: #f7fafb;
+    min-width: 0;
+}
+.es_sp_pe_head {
+    font-size: 1rem;
+    margin: 0 0 8px;
+}
+.es_sp_pe_status:empty {
+    display: none;
+}
+.es_sp_pe_status {
+    margin: 0 0 10px;
+    padding: 6px 10px;
+    border-radius: 4px;
+    background-color: #e3f1e5;
+    color: #1d5a2b;                       /* 7.4:1 */
+}
+.es_sp_pe_status.es_sp_pe_error {
+    background-color: #f8dcdc;
+    color: #7a1c1c;                       /* 8.1:1 */
+}
+.es_sp_plan_editor fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+}
+.es_sp_plan_editor fieldset:disabled {
+    opacity: 0.5;
+}
+.es_sp_pe_part {
+    margin: 0 0 14px;
+}
+.es_sp_pe_part label,
+.es_sp_pe_label {
+    display: block;
+    font-size: 0.9rem;
+    font-weight: 600;
+    margin: 0 0 4px;
+}
+.es_sp_pe_part input[type="file"] {
+    max-width: 100%;
+    margin: 0 0 6px;
+}
+.es_sp_pe_hint {
+    display: block;
+    font-size: 0.8rem;
+    font-weight: 400;
+    color: #4a4a4a;                       /* 8.9:1 */
+    margin: 2px 0 6px;
+}
+.es_sp_pe_part textarea {
+    margin-bottom: 4px;
+}
+.es_sp_plan_tray {
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0;
+    padding: 6px;
+    min-height: 40px;
+    border: 1px dashed #9db3bd;
+    border-radius: 6px;
+    background-color: #fff;
+}
+.es_sp_plan_tray.es_sp_plan_tray_over {
+    border-color: #FBB040;
+    background-color: #fff8eb;
+}
+/* tray desks look like the desks on the plan */
+.es_sp_plan_chip,
+.es_sp_plan_ghost {
+    padding: 6px 10px;
+    border: 1px solid #6f95a3;
+    border-radius: 4px;
+    background-color: #fff;
+    color: #1A607A;                       /* 7.0:1 */
+    font-weight: 700;
+    font-size: 0.85rem;
+    line-height: 1.2;
+}
+.es_sp_plan_chip {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+.es_sp_plan_chip:focus-visible {
+    outline: 2px solid #084359;
+    outline-offset: 2px;
+}
+.es_sp_plan_ghost {
+    position: fixed;
+    z-index: 10000;
+    pointer-events: none;
+    transform: translate(-50%, -50%);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+.es_sp_pe_actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 4px 0 10px;
+}
+
+/* ------------------------------------------------- the admin screens
+ *
+ * Desks and Holidays (1.13.5), in the redesigned modules' look: a back link,
+ * SimpleCRUD's heading as the 30px page title, a muted intro, and the list in
+ * a white card with quiet column headings. Scoped to .es_sp_admin_page: the
+ * theme gives every SimpleCRUD list a grey header row and blue links, and
+ * this changes only these two. */
+
+.es_sp_admin_page .es_sp_backlink {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 10px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #105460;
+    text-decoration: none;
+}
+.es_sp_admin_page .es_sp_backlink:hover { color: #0B3A42; text-decoration: underline; }
+
+.es_sp_admin_page .sc-list .sc-title {
+    font-size: 30px;
+    line-height: 1.15;
+}
+.es_sp_admin_page .sc-list .es_sp_intro { margin: 0; }
+
+/* The list, record, form and delete views are core's SimpleCRUD views
+   (core 2.79.0, general.css .sc-view): the rules here for the old div rows,
+   their card and the cyan Reset are gone with them. */
+
+/* The "add the standard holidays" panel, between the intro and the list. */
+.es_sp_generator {
+    background-color: #FFFFFF;
+    border: 1px solid #D5E3E7;
+    border-radius: 12px;
+    padding: 16px 20px;
+    margin: 0 0 24px;
+    max-width: 760px;
+}
+.es_sp_generator .es_sp_generator_title {
+    margin: 0 0 6px;
+    font-family: 'Roboto', sans-serif;
+    font-size: 17px;
+    font-weight: 500;
+    color: #12313B;
+}
+.es_sp_generator form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+    margin: 12px 0;
+}
+/* the nine holidays (1.16.0): a line of their own under the year, in columns */
+.es_sp_generator_pick {
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 4px 16px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+.es_sp_generator_pick legend {
+    grid-column: 1 / -1;
+    font-size: 14px;
+    font-weight: 500;
+    color: #12313B;
+    margin: 0 0 4px;
+    border: 0;
+}
+.es_sp_holiday_pick {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 400;
+    margin: 0;
+}
+.es_sp_generator form .form-group,
+.es_sp_generator form > div {
+    margin-bottom: 0;
+}
+.es_sp_generator_note {
+    font-size: 13px;
+    color: #4A626A;
+    margin: 8px 0 0;
+}
+
+/* reports (1.15.0) ------------------------------------------------------
+   The Reports page (content-reports.twig, reports-table.twig), laid out like
+   the approved preview: filters on a pale panel, headline tiles, a two-column
+   grid of chart cards that stacks under 820px, and the ListView card. Every
+   rule is scoped to .es_sp_reports. */
+
+.es_sp_reports { display: grid; gap: 16px; }
+.es_sp_reports .es_sp_backlink { margin: 0; }
+.es_sp_reports .es_sp_rep_head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    align-items: baseline;
+    justify-content: space-between;
+}
+.es_sp_reports .es_sp_rep_head .es_sp_title { margin: 0; }
+.es_sp_reports .es_sp_rep_who { margin: 0; color: #4A626A; font-weight: 600; }
+.es_sp_reports h3 {
+    margin: 0;
+    font-family: 'Roboto', sans-serif;
+    font-size: 17px;
+    font-weight: 500;
+    color: #084359;
+}
+
+.es_sp_reports .es_sp_rep_filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: flex-end;
+    background: #F3F7F9;
+    border-radius: 12px;
+    padding: 12px 14px;
+}
+.es_sp_reports .es_sp_rep_field {
+    display: grid;
+    gap: 3px;
+    margin: 0;
+    font-weight: 600;
+    font-size: 13px;
+    color: #084359;
+}
+.es_sp_reports .es_sp_rep_field input,
+.es_sp_reports .es_sp_rep_field select {
+    font: inherit;
+    font-weight: 400;
+    font-size: 14px;
+    padding: 5px 8px;
+    border: 1px solid #8A9AA1;   /* 3.0:1 on white */
+    border-radius: 6px;
+    background: #FFFFFF;
+    min-width: 0;
+}
+.es_sp_reports .es_sp_rep_person .form-group { margin: 0; }
+.es_sp_reports .es_sp_rep_presets { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
+.es_sp_reports .es_sp_rep_chip {
+    font-size: 13px;
+    border: 1px solid #1A607A;
+    background: #FFFFFF;
+    color: #1A607A;              /* 6.9:1 on white */
+    border-radius: 999px;
+    padding: 4px 10px;
+    text-decoration: none;
+}
+.es_sp_reports .es_sp_rep_chip:hover { background: #E8F2F5; }
+.es_sp_reports .es_sp_rep_chip_current,
+.es_sp_reports .es_sp_rep_chip_current:hover { background: #1A607A; color: #FFFFFF; font-weight: 700; }
+.es_sp_reports .es_sp_rep_downloads { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+.es_sp_reports .es_sp_rep_btn {
+    font-weight: 700;
+    font-size: 14px;
+    border: 1px solid #1A607A;
+    border-radius: 6px;
+    padding: 6px 12px;
+    background: #FFFFFF;
+    color: #1A607A;
+    text-decoration: none;
+}
+.es_sp_reports .es_sp_rep_btn_primary { background: #1A607A; color: #FFFFFF; }
+.es_sp_reports .es_sp_rep_btn:hover { background: #154E63; color: #FFFFFF; }
+.es_sp_reports .es_sp_rep_through { margin: 0; font-size: 13px; color: #4A4A4A; }
+
+.es_sp_reports .es_sp_rep_notice {
+    margin: 0;
+    background: #FFF3C4;
+    border: 1px solid #8A6D00;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 14px;
+}
+
+.es_sp_reports .es_sp_rep_tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px;
+}
+.es_sp_reports .es_sp_rep_tile {
+    display: grid;
+    gap: 2px;
+    align-content: start;
+    border: 1px solid #D4D4D4;
+    border-radius: 12px;
+    padding: 12px 14px;
+    background: #FFFFFF;
+}
+.es_sp_reports .es_sp_rep_k {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: #4A4A4A;
+}
+.es_sp_reports .es_sp_rep_v {
+    font-family: 'Roboto', sans-serif;
+    font-weight: 700;
+    font-size: 24px;
+    color: #084359;
+    font-variant-numeric: tabular-nums;
+}
+.es_sp_reports .es_sp_rep_v_chips,
+.es_sp_reports .es_sp_rep_v_text { font-size: 16px; padding-top: 6px; }
+.es_sp_reports .es_sp_rep_s { font-size: 13px; color: #4A4A4A; }
+.es_sp_reports .es_sp_rep_wd {
+    display: inline-block;
+    padding: 1px 8px;
+    margin-right: 4px;
+    border-radius: 999px;
+    background: #E8F2F5;
+    color: #1A607A;
+    font-weight: 700;
+    font-size: 13px;
+}
+
+.es_sp_reports .es_sp_rep_grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+@media (max-width: 820px) {
+    .es_sp_reports .es_sp_rep_grid { grid-template-columns: 1fr; }
+}
+.es_sp_reports .es_sp_rep_card {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    border: 1px solid #D4D4D4;
+    border-radius: 12px;
+    padding: 14px;
+    background: #FFFFFF;
+}
+.es_sp_reports .es_sp_chart { width: 100%; height: 260px; }
+.es_sp_reports .es_sp_chart_tall { height: 330px; }
+.es_sp_reports .es_sp_rep_table { font-size: 13.5px; }
+.es_sp_reports .es_sp_rep_table summary { cursor: pointer; color: #1A607A; font-weight: 600; }
+.es_sp_reports .es_sp_rep_tablewrap { overflow-x: auto; }
+.es_sp_reports .es_sp_rep_tablewrap table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+}
+.es_sp_reports .es_sp_rep_tablewrap th,
+.es_sp_reports .es_sp_rep_tablewrap td {
+    text-align: left;
+    padding: 7px 8px;
+    border-bottom: 1px solid #E3E3E3;
+    white-space: nowrap;
+}
+.es_sp_reports .es_sp_rep_tablewrap th { color: #084359; font-size: 13px; }
+.es_sp_reports .es_sp_num { text-align: right; }
+.es_sp_reports .es_sp_rep_list_head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: space-between;
+    align-items: center;
+}
+.es_sp_reports .es_sp_rep_list_head .es_list_search { width: min(260px, 100%); }
+.es_sp_reports .es_sp_rep_empty { margin: 0; padding: 12px 0; color: #4A626A; }
+
+/* "Your report" beside the upcoming bookings (upcoming.twig) */
+.es_sp_upcoming .es_sp_report_link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 8px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #105460;
+}
+
+/* The booking page's tab bar (rout_index(), Concerns\Desks::tabs_nav()) */
+.es_sp_tabs {
+    display: flex;
+    gap: 4px;
+    margin: 0 0 14px;
+    border-bottom: 1px solid #d5e3e7;
+}
+.es_sp_tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    color: #4A626A;
+    text-decoration: none;
+    border-bottom: 2px solid transparent;
+}
+.es_sp_tab:hover { color: #1A607A; }
+.es_sp_tab_current {
+    color: #1A607A;
+    font-weight: 600;
+    border-bottom-color: #1A607A;
+}
+
+/* Before the Switch, a non-admin sees this instead of the grid, and nothing else */
+.es_sp_switch_note { margin: 0; color: #4A626A; }

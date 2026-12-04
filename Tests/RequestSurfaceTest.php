@@ -36,7 +36,10 @@ final class RequestSurfaceTest extends TestCase
     /** A literal list, extended by each later task that adds a handler — never built dynamically. */
     public function testTheSurfaceIsExactlyWhatThePageUses(): void
     {
-        self::assertSame(['generate_standard_holidays', 'save_settings', 'add_desk_booking'], Spaces::REQUEST_METHODS);
+        self::assertSame(
+            ['generate_standard_holidays', 'save_settings', 'add_desk_booking', 'week_navigator', 'get_week_ajax'],
+            Spaces::REQUEST_METHODS
+        );
     }
 
     public function testEveryDeclaredMethodIsPublic(): void

@@ -1,0 +1,84 @@
+<div class="es_sp_page">
+{% if is_admin %}
+    {# Both hrefs come from links[], resolved against the page this module is
+       actually attached to (Modules::module_links()). Reports is Task 12's;
+       nothing links to it yet. #}
+    <div class="es_sp_admin">
+        <a href="{{ links.holidays }}" class="btn btn-warning"><i class="fa-solid fa-calendar-xmark" aria-hidden="true"></i> Holidays Admin</a>
+        <a href="{{ links.manage }}" class="btn btn-warning"><i class="fa-solid fa-gear" aria-hidden="true"></i> Manage</a>
+        <a href="{{ links.settings }}" class="btn btn-warning"><i class="fa-solid fa-sliders" aria-hidden="true"></i> Settings</a>
+    </div>
+{% endif %}
+<h2 class="es_sp_title"><i class="fa-solid fa-chair" aria-hidden="true"></i> Desks</h2>
+
+{% if not has_desks %}
+    {# Least friction: an empty grid says nothing useful, so a site with no
+       desks at all is told plainly rather than shown one. #}
+    <p class="es_sp_intro">No desks are set up yet.{% if is_admin %} <a href="{{ links.manage }}">Add some in Manage</a>.{% endif %}</p>
+{% else %}
+<p class="es_sp_intro">Select a free desk to book it for that day; select it again to cancel. The first person to book a desk gets it.</p>
+
+{# Announces what a click did ("Reservation Saved", "Someone else booked that
+   desk…") and which week is showing. Outside .desk_form, which is replaced on
+   every week change, so it survives to be heard. Filled by javascript.js. #}
+<div id="es_sp_live" class="es_sp_sr" role="status" aria-live="polite" aria-atomic="true"></div>
+
+<div class="es_sp_top">
+    {#
+      Who the grid is drawn for. One line names them, and Change opens the
+      picker; most people book for themselves and never need it. When the
+      grid is for someone else the line turns yellow and offers "Back to me",
+      so a colleague's name in the cells is never a surprise. javascript.js
+      (BookingFor) keeps the line in step with the picker and says each change
+      through the live region.
+    #}
+    <section class="es_sp_for" aria-labelledby="es_sp_for_label" data-me-id="{{ me_id }}" data-me-name="{{ me_name|raw }}">
+        <p class="es_sp_for_line">
+            <span id="es_sp_for_label">Booking for</span>
+            <strong id="es_sp_for_name">{{ me_name|raw }}</strong>
+            <span id="es_sp_for_kind"></span>
+            <button type="button" class="es_sp_for_btn es_sp_for_change" aria-expanded="false" aria-controls="es_sp_for_panel">Change<span class="es_sp_sr"> who this booking is for</span></button>
+            <button type="button" class="es_sp_for_btn es_sp_for_me" hidden>Back to me</button>
+        </p>
+        <div id="es_sp_for_panel" class="es_sp_for_panel" hidden>
+            <fieldset class="es_sp_who">
+                <legend>Who is this booking for?</legend>
+                {{ userdrop|raw }}
+                <p class="es_sp_or">or a guest:</p>
+                {{ user_other_email|raw }}
+                {{ user_other_name|raw }}
+            </fieldset>
+            <button type="button" class="es_sp_for_btn es_sp_for_done">Done</button>
+        </div>
+    </section>
+
+    <section class="es_sp_key" aria-labelledby="es_sp_key_head">
+        <h3 id="es_sp_key_head">Key</h3>
+        <ul class="es_sp_key_states">
+            <li><span class="es_sp_swatch es_sp_free" aria-hidden="true"></span> Free: select to book</li>
+            <li><span class="es_sp_swatch es_sp_mine" aria-hidden="true"><i class="fa-solid fa-check"></i></span> Booked for the person above: select to cancel</li>
+            <li><span class="es_sp_swatch es_sp_taken" aria-hidden="true"></span> Booked by someone else</li>
+            <li><span class="es_sp_swatch es_sp_assigned" aria-hidden="true"></span> Someone's assigned desk</li>
+        </ul>
+        <ul class="es_sp_key_icons">
+            <li><i class="fa-solid fa-person" aria-hidden="true"></i> Standing desk</li>
+            <li><i class="fa-solid fa-tv" aria-hidden="true"></i> Monitors (a number means more than one)</li>
+            <li><i class="fa-solid fa-computer-speaker" aria-hidden="true"></i> Desktop computer</li>
+            <li><i class="fa-solid fa-house-user" aria-hidden="true"></i> Whole office can be booked: book both desks in it</li>
+        </ul>
+        {% if has_plan %}
+        <p><a href="#map"><i class="fa-solid fa-location-dot" aria-hidden="true"></i> Floor plan</a> is under the table, showing the day you are on.</p>
+        {% endif %}
+    </section>
+</div>
+
+{# "Your upcoming bookings": redrawn with every week answer (javascript.js). #}
+<div id="es_sp_upcoming_wrap">{{ upcoming|raw }}</div>
+
+<div class="desk_form">
+       {{ desk_form|raw }}
+</div>
+
+{# The floor plan is drawn with the week (week-table.twig), so it shows the week's bookings. #}
+{% endif %}
+</div>

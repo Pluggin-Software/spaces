@@ -1,0 +1,201 @@
+{#
+  The week as one table (1.11.0): desks down the side, days across the top.
+
+  A real <table> with column and row headers, marked role="grid" so
+  javascript.js can make it ONE tab stop and move between cells with the arrow
+  keys (the five stacked day panels it replaces had up to 95 tab stops). Each
+  cell holds a <button>; one that can do nothing is aria-disabled rather than
+  disabled, so the arrow keys can still land on it and read it.
+
+  A cell shows one short word ("Free", a name, "Not in"). Its accessible name
+  says the whole thing, with that word inside it: the day, the desk, the state,
+  and what pressing does. desk_view() and desk_row() build every string here,
+  already escaped from PHP and
+  are printed |raw; the rest is autoescaped (the module's config.php).
+
+  On a phone, CSS shows one day's column at a time (data-show-col) and the day
+  buttons above the table choose which.
+#}
+{{ note|raw }}
+{% if message %}
+    <p class="es_sp_message es_sp_message_{{ message_type|e('html_attr') }}" id="es_sp_result" tabindex="-1">{{ message|e }}</p>
+{% endif %}
+
+<div class="es_sp_daypick" role="group" aria-label="Day to show">
+    {% for c in columns %}
+        <button type="button" class="es_sp_daybtn" data-col="{{ c.col }}" aria-pressed="{{ c.col == show_col ? 'true' : 'false' }}">
+            <span aria-hidden="true">{{ c.short }}</span><span class="es_sp_sr">{{ c.long }}</span>
+        </button>
+    {% endfor %}
+</div>
+
+<div class="es_sp_tablescroll">
+<table class="es_sp_table" role="grid" aria-labelledby="es_sp_weektitle" aria-describedby="es_sp_grid_help" data-show-col="{{ show_col }}">
+    <thead>
+        <tr>
+            <th scope="col" class="es_sp_deskcol">Desk</th>
+            {% for c in columns %}
+                <th scope="col" data-col="{{ c.col }}" class="es_sp_colhead{% if c.today %} es_sp_today{% endif %}{% if c.past %} es_sp_past{% endif %}{% if c.holiday %} es_sp_holiday{% endif %}">
+                    <span class="es_sp_colname"><span aria-hidden="true">{{ c.short }}</span><span class="es_sp_sr">{{ c.long }}</span></span>
+                    {% if c.today %}<span class="es_sp_badge">Today</span>{% endif %}
+                    {% if c.past %}<span class="es_sp_badge es_sp_badge_past">Past</span>{% endif %}
+                    <span class="es_sp_count">{% if c.holiday %}Office closed{% elseif not c.past %}{{ c.free }} of {{ desk_count }} free{% endif %}</span>
+                </th>
+            {% endfor %}
+        </tr>
+    </thead>
+    <tbody>
+        {% for row in rows %}
+            <tr>
+                <th scope="row" class="es_sp_deskhead">
+                    <span class="es_sp_desk_name">{{ row.name|raw }}</span>
+                    {% if row.features %}
+                        <span class="es_sp_features" aria-hidden="true">
+                            {% for f in row.features %}<i class="{{ f.icon }}" title="{{ f.text|raw }}"></i>{% if f.count %}<span>{{ f.count }}</span>{% endif %}{% endfor %}
+                        </span>
+                        <span class="es_sp_sr">{% for f in row.features %}, {{ f.text|raw }}{% endfor %}</span>
+                    {% endif %}
+                    {% if row.owner %}<span class="es_sp_owner">Assigned to {{ row.owner|raw }}</span>{% endif %}
+                    {% if row.comment %}<span class="es_sp_notemark">See note below</span>{% endif %}
+                </th>
+                {% for cell in row.cells %}
+                    {% if cell.holiday %}
+                        <td data-col="{{ cell.col }}" class="es_sp_cell es_sp_closed">Closed</td>
+                    {% else %}
+                        <td data-col="{{ cell.col }}" class="es_sp_cell{% if cell.past %} es_sp_past{% endif %}">
+                            <button type="button"
+                                    class="es_sp_desk es_sp_{{ cell.state }}"
+                                    data-spaces-id="{{ cell.id }}"
+                                    data-date="{{ cell.date }}"
+                                    data-action="{{ cell.action }}"
+                                    tabindex="{{ cell.tabstop ? '0' : '-1' }}"
+                                    {% if not cell.bookable %}aria-disabled="true"{% endif %}
+                                    {% if row.comment %}aria-describedby="{{ row.comment_id }}"{% endif %}>
+                                <span class="es_sp_sr">{{ cell.day }}, {{ cell.desk }}: {{ cell.before|raw }}</span>
+                                {%- if cell.state == 'mine' %}<i class="fa-solid fa-check" aria-hidden="true"></i> {% endif -%}
+                                <span class="es_sp_short">{{ cell.short|raw }}</span>
+                                {#- spoken order: before + short + hours + after (1.14.0 review fix) #}
+                                {%- if cell.hours %}<span class="es_sp_hours" aria-hidden="true">{{ cell.hours|raw }}</span><span class="es_sp_sr">{{ cell.hours_long|raw }}</span>{% endif -%}
+                                {%- if cell.after %}<span class="es_sp_sr">{{ cell.after|raw }}</span>{% endif -%}
+                            </button>
+                        </td>
+                    {% endif %}
+                {% endfor %}
+            </tr>
+        {% endfor %}
+        {# Off-Site (1.14.0): who is working but not in the office. Plain text, autoescaped. #}
+        <tr class="es_sp_offrow">
+            <th scope="row" class="es_sp_deskhead es_sp_offhead">
+                <span class="es_sp_desk_name">Off-Site</span>
+                <span class="es_sp_owner">Working, not in the office</span>
+            </th>
+            {% for cell in offsite %}
+                {% if cell.holiday %}
+                    <td data-col="{{ cell.col }}" class="es_sp_cell es_sp_closed">Closed</td>
+                {% else %}
+                    <td data-col="{{ cell.col }}" class="es_sp_cell{% if cell.past %} es_sp_past{% endif %}">
+                        <button type="button"
+                                class="es_sp_desk es_sp_{{ cell.state }}"
+                                data-spaces-id="offsite"
+                                data-date="{{ cell.date }}"
+                                tabindex="-1"
+                                {% if not cell.pressable %}aria-disabled="true"{% endif %}>
+                            <span class="es_sp_sr">{{ cell.before }}</span>
+                            {%- if cell.state == 'off-you' %}<i class="fa-solid fa-check" aria-hidden="true"></i> {% endif -%}
+                            <span class="es_sp_short">{{ cell.short }}</span>
+                            {%- if cell.names %}<span class="es_sp_offnames" aria-hidden="true">{{ cell.names }}</span>{% endif -%}
+                            <span class="es_sp_sr">{{ cell.after }}</span>
+                        </button>
+                    </td>
+                {% endif %}
+            {% endfor %}
+        </tr>
+    </tbody>
+</table>
+</div>
+{#
+  Desk notes sit under the table, not in it: a control inside the grid would be
+  a second tab stop that the arrow keys cannot reach. Each desk's buttons are
+  tied to its note with aria-describedby, so it is read with every cell.
+#}
+{% set notes = rows|filter(r => r.comment) %}
+{% if notes|length %}
+    <section class="es_sp_notes" aria-labelledby="es_sp_notes_head">
+        <h4 id="es_sp_notes_head">Desk notes</h4>
+        <dl>
+            {% for row in notes %}
+                <dt>{{ row.name|raw }}</dt>
+                <dd id="{{ row.comment_id }}">{{ row.comment|raw }}</dd>
+            {% endfor %}
+        </dl>
+    </section>
+{% endif %}
+<p id="es_sp_grid_help" class="es_sp_help">Move between desks and days with the arrow keys; Enter or Space books or cancels.</p>
+
+{#
+  The floor plan (1.13.0; drawn from saved positions 1.16.0): the site's own
+  picture with each desk placed on it, in its state for one day of this week.
+  Which day follows the table: the day of the cell with focus, or the day a
+  phone is showing. The desk whose cell has focus is ringed. Clicking a desk
+  on the plan moves to its cell in the table, which is where booking happens;
+  the plan adds no tab stop of its own.
+
+  For anyone who cannot see it, the svg is one labelled image ("Office floor
+  plan, Tuesday, October 27: 14 of 19 desks free") and the desk locations are
+  written out underneath. floor_plan() builds it: the viewBox is 100 wide and
+  100 x ratio tall; data-x … data-h are the stored percents, for the editor.
+
+  An admin also gets what plan-editor.js needs: the stored alt, caption and
+  text in data- attributes (blank when unset), and the placed and unplaced
+  desks each in their own <template> (1.16.1), both carrying data-rank — a
+  desk's place in the Desks list (room_number, desk_number), server order,
+  which the editor uses to insert a desk taken off the plan during a session
+  where it belongs, not at the end. es_sp_plan_placed also lets the editor
+  draw a desk that already has a position from before there was any picture
+  at all, once one is added. With no picture, staff see nothing and an admin
+  an empty panel.
+#}
+{% set day = columns[show_col - 1] %}
+{% set editor_data %}{% if plan.can_arrange %} data-caption="{{ plan.caption }}" data-text="{{ plan.text_set }}" data-alt="{{ plan.alt }}"{% endif %}{% endset %}
+{% if plan.image %}
+<figure id="map" class="es_sp_plan_fig"{{ editor_data|raw }}>
+    <h4 class="es_sp_plan_head">Floor plan · <span id="es_sp_plan_day">{{ day.long }}</span></h4>
+    <div class="es_sp_plan_wrap">
+    <svg class="es_sp_plan" viewBox="0 0 100 {{ plan.height }}" role="img" aria-labelledby="es_sp_plan_title es_sp_plan_desc" data-col="{{ show_col }}" data-ratio="{{ plan.ratio }}"{% if plan.can_arrange %} data-can-arrange{% endif %}>
+        <title id="es_sp_plan_title">{{ plan.alt ?: 'Office floor plan' }}</title>
+        <desc id="es_sp_plan_desc">{{ day.long }}: {% if day.holiday %}office closed{% elseif day.past %}a day that has passed{% else %}{{ day.free }} of {{ desk_count }} desks free{% endif %}. Desk locations are listed below the plan.</desc>
+        <image class="es_sp_plan_img" href="{{ plan.image }}" x="0" y="0" width="100" height="{{ plan.height }}" preserveAspectRatio="none"/>
+        {% for d in plan.desks %}
+            <g class="es_sp_plan_desk es_sp_{{ d.states[show_col] }}" data-spaces-id="{{ d.id }}" data-rank="{{ d.rank }}" data-x="{{ d.px }}" data-y="{{ d.py }}" data-w="{{ d.pw }}" data-h="{{ d.ph }}"{% for col, st in d.states %} data-s{{ col }}="{{ st }}"{% endfor %}>
+                <rect x="{{ d.x }}" y="{{ d.y }}" width="{{ d.w }}" height="{{ d.h }}" rx="0.8"/>
+                <text x="{{ d.x + d.w / 2 }}" y="{{ d.y + d.h / 2 }}"{% if d.long %} class="es_sp_plan_long"{% endif %}>{{ d.label }}</text>
+            </g>
+        {% endfor %}
+    </svg>
+    </div>
+    {% if plan.caption %}<figcaption class="es_sp_plan_caption">{{ plan.caption }}</figcaption>{% endif %}
+    {% if plan.can_arrange %}<button type="button" class="btn btn-default es_sp_plan_arrange" data-plan-arrange>Arrange plan</button>{% endif %}
+    {# The plan's information as text, for anyone who cannot see it. #}
+    <details class="es_sp_map_text">
+        <summary>Desk locations as text</summary>
+        <p>{{ plan.text|nl2br }}</p>
+    </details>
+</figure>
+{% elseif plan.can_arrange %}
+<div class="es_sp_plan_empty"{{ editor_data|raw }}>
+    <p>No floor plan yet. Add a picture of your office and place the desks on it.</p>
+    <button type="button" class="btn btn-default es_sp_plan_arrange" data-plan-arrange>Add a floor plan</button>
+</div>
+{% endif %}
+{% if plan.can_arrange %}
+<template id="es_sp_plan_placed">
+    {% for d in plan.desks %}
+    <li data-spaces-id="{{ d.id }}" data-rank="{{ d.rank }}" data-label="{{ d.label }}"{% if d.long %} data-long="1"{% endif %} data-x="{{ d.px }}" data-y="{{ d.py }}" data-w="{{ d.pw }}" data-h="{{ d.ph }}"></li>
+    {% endfor %}
+</template>
+<template id="es_sp_plan_unplaced">
+    {% for u in plan.unplaced %}
+    <li data-spaces-id="{{ u.id }}" data-rank="{{ u.rank }}" data-label="{{ u.label }}"{% if u.long %} data-long="1"{% endif %}>{{ u.label }}</li>
+    {% endfor %}
+</template>
+{% endif %}

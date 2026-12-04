@@ -1,0 +1,18 @@
+{#
+  The week bar and the week (1.11.0). The table inside es_sp_weekbody is drawn
+  by week_table() and redrawn by javascript.js after every click and refresh;
+  the bar stays put. The arrows are named buttons; javascript.js announces the
+  new week through the page's live region.
+#}
+<nav class="es_sp_weekbar" aria-label="Week">
+    <button type="button" class="es_sp_weeknav date_navigator date_previous" aria-label="Previous week">
+        <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
+    </button>
+    <h3 class="es_sp_weektitle" id="es_sp_weektitle">{{ content.title }}</h3>
+    <button type="button" class="es_sp_weeknav date_navigator date_next" aria-label="Next week">
+        <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+    </button>
+</nav>
+<div class="week_form es_sp_week" id="es_sp_weekbody" data-datestart="{{ content.datestart }}">
+    {{ table|raw }}
+</div>

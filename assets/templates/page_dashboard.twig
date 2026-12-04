@@ -1,0 +1,12 @@
+{#
+  The shared page wrapper, moved from Desk Reservations' own page_dashboard
+  .twig. get_admin_wrapper() (Concerns\Manage) fills it for every screen that
+  wraps through it; `tabs` is only set by rout_index() (Concerns\Desks), so
+  every other screen prints none.
+#}
+<div class="row">
+    <div class="col-sm-12">
+        {% if tabs %}{{ tabs|raw }}{% endif %}
+        {{ content|raw }}
+    </div>
+</div>
