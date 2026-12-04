@@ -773,7 +773,14 @@ class Spaces extends Modules implements ModulesInterface
         }
 
         $has_desks = (bool) $this->inventory()->all('desk');
-        $current   = $has_desks ? 'desks' : 'rooms';
+
+        //no desks: the page opens on the Rooms screen, not a lit Rooms tab
+        //over an empty Desks one
+        if (!$has_desks) {
+            return $this->rout_rooms($get, $post);
+        }
+
+        $current = 'desks';
 
         $temp = [
             'is_admin'  => $this->is_admin,

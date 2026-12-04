@@ -340,7 +340,9 @@ final class DeskWeekTest extends TestCase
 
         self::assertStringContainsString('es_sp_tab_current" href="/apps/spaces/m~/rooms" aria-current="page"', $out);
         self::assertStringNotContainsString('es_sp_tab_current" href="/apps/spaces" aria-current="page"', $out);
-        self::assertStringContainsString('No desks are set up yet.', $out);
+        //the Rooms tab is lit, so the Rooms screen is what's under it
+        self::assertSame($this->spaces->rout_rooms(), $out);
+        self::assertStringNotContainsString('No desks are set up yet.', $out);
     }
 
     /* ------------------------------------------------------ moved file checks */
