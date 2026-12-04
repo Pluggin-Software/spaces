@@ -23,7 +23,8 @@ use estuaries\UsersExternal;
  * Manage screen; Task 3: holidays and the standard holiday generator;
  * Task 4: the calendar seam and the Settings screen; Task 5: desk
  * bookings — the rules, the first-come claim, cancel and the holiday wipe;
- * Task 8: the floor plan, desks and rooms on one plan).
+ * Task 8: the floor plan, desks and rooms on one plan; Task 11: My
+ * bookings, the dashboard widget and quick links).
  * REQUEST_METHODS only ever grows — every later task that adds a handler
  * extends it and gives that handler its own sign-in/role check (root
  * CLAUDE.md, "POST handling"; global-constraints.md, "The request
@@ -38,6 +39,7 @@ class Spaces extends Modules implements ModulesInterface
     use Concerns\OffSiteDays;
     use Concerns\Plan;
     use Concerns\Rooms;
+    use Concerns\Mine;
 
     /*
      * generate_standard_holidays is the Holidays admin screen's generator
@@ -62,6 +64,12 @@ class Spaces extends Modules implements ModulesInterface
      * person it is for, its submitter, or an admin. ajax_approvals_table,
      * approval_approve and approval_deny (Concerns\Rooms) check
      * access()->is_approver() ([Spaces] Approver, by name, or an admin).
+     * ajax_mine_table (Concerns\Mine, My bookings' own list) checks
+     * access()->may_use(), same as the page. widget (Concerns\Mine) is
+     * the dashboard tile: Dashboard fetches it the same way any
+     * useclass/usemethod ajax caller does (html_element_post, core
+     * Dashboard.php), so it has to be on this list too even though it is
+     * not a rout_ page; it answers '' for anyone without a Spaces role.
      * Every later task that adds a handler extends this list and gives it
      * its own sign-in/role check (root CLAUDE.md, "POST handling";
      * global-constraints.md, "The request surface").
@@ -84,6 +92,8 @@ class Spaces extends Modules implements ModulesInterface
         'ajax_approvals_table',
         'approval_approve',
         'approval_deny',
+        'ajax_mine_table',
+        'widget',
     ];
 
     /*

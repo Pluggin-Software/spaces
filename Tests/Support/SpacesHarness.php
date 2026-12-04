@@ -241,6 +241,50 @@ trait SpacesHarness
     }
 
     /**
+     * A room booking with its own date/time and status — pendingBooking()'s
+     * fixed overnight/pending shape is not enough for a test that needs a
+     * booked, denied or canceled one, or one on an ordinary day. Returns the
+     * new spaces_bookings_id.
+     */
+    protected function roomBooking(array $room, string $starts_at, string $ends_at, array $extra = []): int
+    {
+        $row = array_merge([
+            'spaces_id'         => (int) $room['spaces_id'],
+            'submitter_user_id' => 28,
+            'user_id'           => 28,
+            'users_external_id' => null,
+            'starts_at'         => $starts_at,
+            'ends_at'           => $ends_at,
+            'reason'            => '',
+            'status'            => 'booked',
+            'deny_reason'       => null,
+            'slot_key'          => null,
+            'google_event_id'   => null,
+        ], $extra);
+
+        $columns = array_keys($row);
+
+        return (int) $this->db->insert(
+            'INSERT INTO spaces_bookings (' . implode(', ', $columns) . ') VALUES ('
+                . implode(', ', array_map(static fn(string $c): string => ':' . $c, $columns)) . ')',
+            $row,
+            true
+        );
+    }
+
+    /** A guest (users_external row), for a booking made on someone's behalf. */
+    protected function guest(string $name, string $email): array
+    {
+        $id = (int) $this->db->insert(
+            'INSERT INTO users_external (username, user_email, deleted) VALUES (:name, :email, 0)',
+            ['name' => $name, 'email' => $email],
+            true
+        );
+
+        return ['users_external_id' => $id, 'username' => $name, 'user_email' => $email];
+    }
+
+    /**
      * A fresh estuaries_modules\Spaces\Access over the harness's CURRENT
      * session and role ids — not Spaces::access()'s own cache, so a mid-test
      * actAs() is reflected immediately rather than returning what was built

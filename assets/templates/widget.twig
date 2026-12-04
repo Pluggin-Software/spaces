@@ -1,0 +1,48 @@
+{#
+  Spaces dashboard widget (1.0.0, moved from Desk Reservations' own
+  widget.twig and gaining rooms): the signed-in person's next desk days,
+  room bookings and off-site days, soonest first, at most six, from
+  widget() (Concerns\Mine) — DeskBookings::upcoming(), RoomBookings::
+  upcoming() and OffSite::upcoming(), interleaved.
+
+  The <link> is here because the widget arrives over AJAX, after the
+  dashboard page has registered its assets (the Knowledge Repo and Tasks
+  widgets do the same). It is the module's OWN small assets/css/
+  widget.css, not the much larger styles.css the booking pages load.
+
+  A desk or room row's text arrives pre-escaped from widget() and prints
+  |raw, exactly as Desk Reservations' own desk rows always have; an
+  off-site row's place is raw from OffSite::upcoming() and prints bare,
+  letting autoescape (the module's config.php) do the work, exactly as it
+  always has here.
+#}
+<link rel="stylesheet" href="{{ css_url|e('html_attr') }}" type="text/css">
+<div class="widget es_sp_widget dw-body">
+    <header class="dw-head">
+        <h2 class="dw-title"><span class="dw-icon" aria-hidden="true"><i class="fa-solid fa-chair"></i></span>Spaces</h2>
+        {% if url %}<div class="dw-actions"><a href="{{ url|e('html_attr') }}" class="dw-action">Open Spaces</a></div>{% endif %}
+    </header>
+
+    <div class="content">
+        {% if rows %}
+            <h3 class="es_sp_widget_sub">Coming up</h3>
+            <ul class="es_sp_widget_list">
+                {% for b in rows %}
+                    <li{% if b.today %} class="es_sp_widget_today"{% endif %}>
+                        <span class="es_sp_widget_when"><span aria-hidden="true">{{ b.short }}</span><span class="es_sp_sr">{{ b.long }}</span>{% if b.today %} <span class="es_sp_badge">Today</span>{% endif %}</span>
+                        {% if b.kind == 'offsite' %}
+                            <span class="es_sp_widget_desk">Off-site: {{ b.place }}</span>
+                        {% elseif b.kind == 'room' %}
+                            <span class="es_sp_widget_desk">{{ b.room|raw }} {{ b.time|raw }}{% if b.pending %} &middot; <span class="es_sp_widget_pending">Waiting for approval</span>{% endif %}{% if b.guest %} <span class="es_sp_widget_guest">for {{ b.guest|raw }} (guest)</span>{% endif %}</span>
+                        {% else %}
+                            <span class="es_sp_widget_desk">{{ b.desk|raw }}{% if b.guest %} <span class="es_sp_widget_guest">for {{ b.guest|raw }} (guest)</span>{% endif %}</span>
+                        {% endif %}
+                    </li>
+                {% endfor %}
+            </ul>
+            {% if more %}<p class="es_sp_widget_more">{% if url %}<a href="{{ url|e('html_attr') }}">See the rest in Spaces</a>{% else %}And more after these.{% endif %}</p>{% endif %}
+        {% else %}
+            <p class="es_sp_widget_none dw-empty">Nothing booked. {% if index_url %}<a href="{{ index_url|e('html_attr') }}">Book a desk</a>{% endif %} or {% if rooms_url %}<a href="{{ rooms_url|e('html_attr') }}">a room</a>{% endif %}.</p>
+        {% endif %}
+    </div>
+</div>

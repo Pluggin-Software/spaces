@@ -1,0 +1,75 @@
+/*
+ * Spaces dashboard widget (1.0.0, moved from Desk Reservations' own
+ * widget rules and gaining rooms). Kept in its own small sheet, separate
+ * from styles.css (the booking pages' much larger stylesheet): the
+ * widget arrives over AJAX, after the dashboard page has already
+ * registered its assets, so it loads its own <link> (widget.twig) rather
+ * than pulling in everything the booking pages need.
+ */
+.es_sp_widget_sub {
+    margin: 0 0 .35em;
+    font-size: .85em;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .03em;
+    color: #6c757d;
+}
+
+.es_sp_widget_list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.es_sp_widget_list li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .35em .6em;
+    align-items: baseline;
+    padding: .3em 0;
+    border-bottom: 1px solid #eee;
+}
+
+.es_sp_widget_list li:last-child {
+    border-bottom: none;
+}
+
+.es_sp_widget_today {
+    font-weight: 600;
+}
+
+.es_sp_widget_when {
+    min-width: 5.5em;
+    color: #495057;
+}
+
+.es_sp_widget_desk {
+    flex: 1 1 auto;
+}
+
+.es_sp_widget_guest,
+.es_sp_widget_pending {
+    color: #6c757d;
+    font-size: .92em;
+}
+
+.es_sp_badge {
+    display: inline-block;
+    padding: .05em .45em;
+    border-radius: .75em;
+    background: #0d6efd;
+    color: #fff;
+    font-size: .72em;
+    font-weight: 600;
+    vertical-align: middle;
+}
+
+.es_sp_widget_more {
+    margin: .5em 0 0;
+    font-size: .9em;
+}
+
+.es_sp_widget_none {
+    margin: 0;
+    color: #6c757d;
+}

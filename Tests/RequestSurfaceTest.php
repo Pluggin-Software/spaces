@@ -43,6 +43,7 @@ final class RequestSurfaceTest extends TestCase
                 'ajax_plan_upload', 'ajax_plan_save', 'ajax_plan_discard',
                 'ajax_room_picks', 'submit_room_booking', 'cancel_booking',
                 'ajax_approvals_table', 'approval_approve', 'approval_deny',
+                'ajax_mine_table', 'widget',
             ],
             Spaces::REQUEST_METHODS
         );

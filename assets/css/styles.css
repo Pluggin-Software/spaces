@@ -1406,5 +1406,51 @@ a.es_sp_plan_room:hover rect {
     border-bottom-color: #1A607A;
 }
 
+/*
+ * My bookings' own Upcoming/Past filter tabs (Concerns\Mine::mine_
+ * tab_button()): plain <button>s wearing the SAME .es_sp_tab/
+ * .es_sp_tab_current look the booking page's own Desks/Rooms/My bookings
+ * bar already has, reset from a native button's chrome.
+ */
+.es_sp_mine_tabs {
+    display: flex;
+    gap: 4px;
+    margin: 0 0 10px;
+    border-bottom: 1px solid #d5e3e7;
+}
+.es_sp_mine_tabs button.es_sp_tab {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
+    font: inherit;
+}
+
+/*
+ * A row's "more" menu (My bookings' own Cancel): a plain <details>, styled
+ * here rather than reusing core's .adm-menu (that one's CSS is scoped
+ * under .admin-shell, which a module's own page never wraps in).
+ */
+.es_sp_row_menu > summary {
+    display: inline-block;
+    cursor: pointer;
+    list-style: none;
+    padding: 2px 8px;
+    border-radius: 4px;
+}
+.es_sp_row_menu > summary::-webkit-details-marker {
+    display: none;
+}
+.es_sp_row_menu > summary:hover,
+.es_sp_row_menu[open] > summary {
+    background: #eef5f7;
+}
+.es_sp_row_menu_panel {
+    margin-top: 4px;
+}
+.es_sp_cancel_form {
+    margin: 0;
+}
+
 /* Before the Switch, a non-admin sees this instead of the grid, and nothing else */
 .es_sp_switch_note { margin: 0; color: #4A626A; }

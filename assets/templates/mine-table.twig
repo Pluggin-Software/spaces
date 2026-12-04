@@ -1,0 +1,62 @@
+{#
+  My bookings, the table alone (1.0.0): built by mine_table() for the page
+  and the ajax refresh (tab switch, search, sort, page) alike. ListView's
+  sortable headers and pager wrap the rows.
+
+  Cancel is a plain (non-ajax) form: cancel_booking() always answers JSON
+  (Concerns\Rooms, pinned by RoomScreenTest/ApprovalsTest), which is the
+  wrong shape to drop into this table's own div — so rather than hand-roll
+  a second JSON-reading click handler for one button, the form posts
+  straight to this page's own URL with no `action` field. PostRouter still
+  runs cancel_booking() and writes the cancellation; Router then renders
+  this same page fresh (web/core/classes/Router.php's own `if ($action ==
+  'ajax')` branch is what makes this not a dead end: a non-ajax POST's
+  result is discarded and the page it is sitting on is rendered as it
+  would be on any GET), so the row is simply gone from the reply.
+
+  Autoescaped (the module's config.php); every cell carries |e, since a
+  room's name, a guest's name, a reason and a deny reason are typed by
+  people and reach whoever is looking at their own bookings.
+#}
+{{ list.count|raw }}
+{% if rows %}
+<table class="es_sp_mine_table">
+    <thead>
+        <tr>
+            {% for key, th in list.th %}{{ th|raw }}{% endfor %}
+            <th scope="col">For</th>
+            <th scope="col">Status</th>
+            <th scope="col"><span class="es_sp_sr">Actions</span></th>
+        </tr>
+    </thead>
+    <tbody>
+    {% for r in rows %}
+        <tr>
+            <td>{{ r.when|e }}</td>
+            <td>{{ r.what|e }}</td>
+            <td>{{ r.for_label|e }}</td>
+            <td>{{ r.status_label|e }}</td>
+            <td class="es_sp_row_actions">
+                {% if r.cancelable %}
+                <details class="es_sp_row_menu">
+                    <summary aria-label="More for {{ r.what|e('html_attr') }} on {{ r.when|e('html_attr') }}">⋯</summary>
+                    <div class="es_sp_row_menu_panel">
+                        <form method="post" action="{{ url|e('html_attr') }}" class="es_sp_cancel_form">
+                            {{ csrf_field }}
+                            <input type="hidden" name="useclass" value="{{ useclass|e('html_attr') }}">
+                            <input type="hidden" name="usemethod" value="cancel_booking">
+                            <input type="hidden" name="spaces_bookings_id" value="{{ r.spaces_bookings_id|e('html_attr') }}">
+                            <button type="submit" class="btn btn-sm btn-outline-secondary">Cancel</button>
+                        </form>
+                    </div>
+                </details>
+                {% endif %}
+            </td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+{{ list.pager|raw }}
+{% else %}
+    <p class="es_sp_empty">{{ tab == 'past' ? 'Nothing here yet.' : 'Nothing booked. Book a desk or a room.' }}</p>
+{% endif %}

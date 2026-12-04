@@ -1,0 +1,24 @@
+{#
+  My bookings (1.0.0): the signed-in person's own desk days and room
+  bookings, and anyone they booked as a guest — searched, sorted and paged
+  by mine_table() (ListView; root CLAUDE.md, "Any list of rows gets live
+  search, sortable headers and a pager"). The search box sits OUTSIDE the
+  target div, as every ListView screen's does.
+
+  The Upcoming/Past tabs are html_element_post buttons (tab_upcoming,
+  tab_past; Concerns\Mine::mine_tab_button()) built in PHP and printed
+  |raw, the same "carry" convention the approvals screen's own search box
+  uses for its filters.
+#}
+<div class="es_sp_page">
+    <h2 class="es_sp_title"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i> My bookings</h2>
+    <p class="es_sp_intro">Your desk days and room bookings, and anyone you booked as a guest.</p>
+
+    <nav class="es_sp_mine_tabs" aria-label="Show">
+        {{ tab_upcoming|raw }}
+        {{ tab_past|raw }}
+    </nav>
+
+    {{ search_box|raw }}
+    <div id="{{ target_id }}">{{ table_html|raw }}</div>
+</div>
