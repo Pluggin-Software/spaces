@@ -10,6 +10,7 @@ use estuaries_modules\Spaces\Switchover;
 use estuaries_modules\Spaces\Tests\Support\SpacesHarness;
 use estuaries_modules\Spaces\Tests\Support\SpacesSchema;
 use PHPUnit\Framework\TestCase;
+use ReflectionMethod;
 
 /**
  * Switchover (Task 15): live(), blockers(), switch() and rollback() — the
@@ -857,5 +858,130 @@ final class SwitchoverTest extends TestCase
         $result = $this->spaces->$method([], []);
 
         return [$result, (string) $report];
+    }
+
+    /* =====================================================================
+     * Fix round 2 findings
+     * ================================================================== */
+
+    /**
+     * N1: a rooms-only site (no Desk Reservations page, no Checkout page,
+     * nobody for grantSpacesUser() to grant to) writes NO spaces_import_map
+     * row at all for its page move — movePage()'s rooms-only branch never
+     * calls recordMap() — yet it does write PAGE_BEFORE and change the
+     * page's own roles before step 5 (the widget/quick links) fails here.
+     * Pre-fix, hasAnythingToRollBack() would have seen nothing and refused
+     * both partial() and rollback() outright, stranding that page change
+     * with no way back. Also proves a second switch() is blocked first.
+     */
+    public function testPartialRollbackIsDetectedOnARoomsOnlySwitchWithNothingInTheMap(): void
+    {
+        $this->expects_db_errors = true;
+
+        $sp = $this->page('/apps/spaces', 'Spaces', roles: '3', parent: 7, order: 5);
+        $this->switchModules(['Spaces' => true]);
+
+        // Something for moveHiddenQuickLinks() to attempt, and a trigger
+        // that fails exactly that UPDATE — the only write step 5 would
+        // otherwise make on a site with no Dashboard placement and no
+        // stored quick links at all.
+        $this->insertRow('core_quicklinks_hidden', ['user_id' => 28, 'link_key' => 'action:DeskReservations:index', 'date_hidden' => date('Y-m-d H:i:s')]);
+        $this->db->exec(
+            "CREATE TRIGGER fail_hidden_quicklink_update
+             BEFORE UPDATE ON core_quicklinks_hidden
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END"
+        );
+
+        $result = $this->switchover()->switch(28);
+        self::assertFalse($result['ok']);
+
+        $this->db->exec('DROP TRIGGER fail_hidden_quicklink_update');
+
+        // Nothing of Switchover's own landed in the map — this is exactly
+        // the state N1 fixes hasAnythingToRollBack() for.
+        self::assertSame(0, (int) $this->rows('SELECT COUNT(*) AS n FROM spaces_import_map')[0]['n']);
+
+        $switchover = $this->switchover();
+        self::assertTrue($switchover->partial(), 'PAGE_BEFORE alone must be enough to mark this partial');
+        self::assertContains('A Switch stopped partway. Roll it back before switching again.', $switchover->blockers());
+
+        $second = $this->switchover()->switch(28);
+        self::assertFalse($second['ok']);
+        self::assertStringContainsString('stopped partway', (string) $second['message']);
+
+        $rollback_result = $switchover->rollback(28);
+        self::assertTrue($rollback_result['ok'], implode("\n", $rollback_result['steps']));
+
+        self::assertSame('3', (string) $this->rows('SELECT roles FROM core_pages WHERE core_pages_id = :id', ['id' => $sp])[0]['roles']);
+        self::assertNull(Settings::get($this->core, Switchover::PAGE_BEFORE));
+        self::assertFalse($switchover->partial());
+    }
+
+    /**
+     * N2: switch/rollback/switch/rollback — the second round trip finds
+     * nothing left to import (the first run's own rows and Admin/Approver
+     * grants are never touched by rollback) and ends exactly where the
+     * first one did: the same snapshot, no live redirect, and partial()
+     * false.
+     */
+    public function testSwitchRollbackSwitchRollbackMatchesTheStartBothTimes(): void
+    {
+        $dr = $this->page('/apps/desk-reservations', 'DeskReservations', roles: '51', parent: 4, order: 3);
+        $this->page('/apps/spaces', 'Spaces', roles: '1,2,900', parent: 4, order: 9);
+        $this->page('/apps/checkout', 'Checkout', roles: '3', parent: 4, order: 2);
+        $this->switchModules(['DeskReservations' => true, 'Spaces' => true]);
+
+        // Settle the importer's own saved choice and the Switch-only
+        // settings keys before taking the "before" snapshot — same
+        // priming testRollbackPutsEverythingBack uses, for the same
+        // reason (Settings::set(..., null) upserts rather than deletes).
+        $importer = new Importer($this->core);
+        $importer->run($importer->default_room_type(), $importer->default_room_calendar());
+        Settings::set($this->core, Switchover::SWITCHED_AT, null);
+        Settings::set($this->core, Switchover::PAGE_BEFORE, null);
+
+        $this->insertRow('Dashboard_widgets', ['widget_id' => 1, 'widget_name' => 'Desk Reservations', 'use_class' => 'estuaries_modules\\DeskReservations', 'use_method' => 'widget', 'deleted' => 0]);
+        $this->insertRow('Dashboard_widgets', ['widget_id' => 2, 'widget_name' => 'Spaces', 'use_class' => 'estuaries_modules\\Spaces\\Spaces', 'use_method' => 'widget', 'deleted' => 0]);
+        $this->insertRow('Dashboard', ['Dashboard_id' => 1, 'user_id' => 28, 'widget_id' => 1, 'section' => 'a', 'sort_order' => 1]);
+        $this->insertRow('core_quicklinks_hidden', ['user_id' => 28, 'link_key' => 'action:DeskReservations:index', 'date_hidden' => date('Y-m-d H:i:s')]);
+        $this->insertRow('core_nav_items', [
+            'core_sites_id' => 1, 'menu' => 'main', 'parent_id' => 0, 'sort_order' => 1,
+            'label' => 'Desk Reservations', 'core_pages_id' => $dr, 'module_link_key' => null,
+            'module_link_page_id' => null, 'is_active' => 1, 'deleted' => 0,
+        ]);
+        $this->insertRow('core_quicklinks', ['link_text' => 'Desk Reservations', 'url_link' => '/apps/desk-reservations', 'deleted' => 0]);
+        $this->insertRow('core_quicklinks_mine', ['user_id' => 28, 'link_text' => 'My desk', 'url_link' => '/apps/desk-reservations/m~/mine', 'deleted' => 0]);
+
+        $tables = [
+            'core_pages', 'core_nav_items', 'Dashboard', 'core_quicklinks_hidden', 'core_quicklinks',
+            'core_quicklinks_mine', 'core_modules', 'user_roles_lu', 'core_settings', 'Dashboard_widgets',
+        ];
+        $before = $this->snapshotWithoutStartupStamp($tables);
+
+        foreach ([1, 2] as $round) {
+            $switch_result = $this->switchover()->switch(28);
+            self::assertTrue($switch_result['ok'], "round {$round} switch: " . implode("\n", $switch_result['steps']));
+
+            $rollback_result = $this->switchover()->rollback(28);
+            self::assertTrue($rollback_result['ok'], "round {$round} rollback: " . implode("\n", $rollback_result['steps']));
+        }
+
+        self::assertSame($before, $this->snapshotWithoutStartupStamp($tables));
+        self::assertSame([], $this->rows('SELECT 1 FROM core_redirects WHERE deleted = 0'));
+        self::assertFalse($this->switchover()->partial());
+    }
+
+    /**
+     * N6: chicagoDateTime()'s own format, pinned against explicit
+     * timestamps — never the wall clock (root CLAUDE.md, "Tests must not
+     * name a date" is about computing from the clock running the test; a
+     * formatter fed a fixed value is fine).
+     */
+    public function testChicagoDateTimeFormatsAQuarterPastAndAWholeHour(): void
+    {
+        $method = new ReflectionMethod(Switchover::class, 'chicagoDateTime');
+
+        self::assertSame('Dec. 4, 2026, 9:30 a.m.', $method->invoke(null, '2026-12-04 09:30:00'));
+        self::assertSame('Dec. 4, 2026, 4 p.m.', $method->invoke(null, '2026-12-04 16:00:00'));
     }
 }

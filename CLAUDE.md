@@ -128,9 +128,16 @@ switched, or a Switch stopped partway — `partial()`, below) — empty means
 it can.
 
 **`partial(): bool`** (Fix round 1, I1) answers true when something is
-sitting in `spaces_import_map` under one of `Switchover`'s own sources but
-`SWITCHED_AT` was never set — exactly the state a Switch that failed on
-any step before the last one leaves behind. It matters because `live()`
+sitting in `spaces_import_map` under one of `Switchover`'s own sources, OR
+`PAGE_BEFORE` is still set (Fix round 2, N1), but `SWITCHED_AT` was never
+set — exactly the state a Switch that failed on any step before the last
+one leaves behind. The `PAGE_BEFORE` half of that check matters on its own
+on a rooms-only site with no Checkout page and nobody for
+`grantSpacesUser()` to grant to: `movePage()`'s rooms-only branch (no
+`$P_dr`) writes `PAGE_BEFORE` and changes the page's own roles but calls
+`recordMap()` for neither, so a later step (redirects, the widget/quick
+links) failing on exactly that kind of site would otherwise leave
+`hasAnythingToRollBack()` with no map row to see at all. It matters because `live()`
 is false in that state (nothing ever got to Step 7), so without `partial()`
 a screen gating on `live()` alone would hide the one thing that needs doing
 next: `blockers()` names it ("A Switch stopped partway. Roll it back before

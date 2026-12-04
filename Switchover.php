@@ -396,7 +396,8 @@ final class Switchover
             foreach ($tables as $table => $pk) {
                 foreach ($this->readChecked(
                     "SELECT {$pk} AS id, asset_checkout_id FROM {$table}
-                      WHERE asset_checkout_id IS NOT NULL AND spaces_booking_id IS NULL"
+                      WHERE asset_checkout_id IS NOT NULL AND spaces_booking_id IS NULL",
+                    'move meeting room bookings'
                 ) as $row) {
                     $new_booking = $this->importer->mapped('room_booking', (int) $row['asset_checkout_id']);
 
@@ -418,7 +419,8 @@ final class Switchover
 
                 foreach ($this->readChecked(
                     "SELECT {$pk} AS id, room_assets_id FROM {$table}
-                      WHERE room_assets_id IS NOT NULL AND room_spaces_id IS NULL"
+                      WHERE room_assets_id IS NOT NULL AND room_spaces_id IS NULL",
+                    'move meeting room bookings'
                 ) as $row) {
                     $new_room = $this->importer->mapped('room', (int) $row['room_assets_id']);
 
@@ -873,7 +875,7 @@ final class Switchover
         }
 
         try {
-            $rows = $this->readChecked('SELECT new_id FROM spaces_import_map WHERE source = :s AND old_id = 0', ['s' => self::SOURCE_MODULE]);
+            $rows = $this->readChecked('SELECT new_id FROM spaces_import_map WHERE source = :s AND old_id = 0', 'turn Desk Reservations back on', ['s' => self::SOURCE_MODULE]);
 
             if ($rows === []) {
                 $db->roll_back();
@@ -890,12 +892,16 @@ final class Switchover
 
                 self::forgetModulesEnabledCache();
 
-                if ($this->readChecked('SELECT 1 FROM core_modules WHERE module_name = :n', ['n' => 'DeskReservations']) !== []) {
+                if ($this->readChecked('SELECT 1 FROM core_modules WHERE module_name = :n', 'turn Desk Reservations back on', ['n' => 'DeskReservations']) !== []) {
                     throw new \RuntimeException('could not turn Desk Reservations back on');
                 }
             } else {
+                // Fix round 2, N6: no forgetModulesEnabledCache() call here
+                // — Modules::set_enabled() already nulls its own
+                // enabled_map on every write (Modules.php:1274); the
+                // reflection clear is needed only for the DELETE branch
+                // above, which bypasses that API entirely.
                 Modules::set_enabled($this->core, 'DeskReservations', $restore === 1);
-                self::forgetModulesEnabledCache();
 
                 if (Modules::is_enabled($this->core, 'DeskReservations') !== ($restore === 1)) {
                     throw new \RuntimeException('could not turn Desk Reservations back on');
@@ -954,7 +960,7 @@ final class Switchover
         }
 
         try {
-            foreach ($this->readChecked('SELECT old_id, new_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_PLACEMENT]) as $row) {
+            foreach ($this->readChecked('SELECT old_id, new_id FROM spaces_import_map WHERE source = :s', 'move the dashboard widget and quick links back', ['s' => self::SOURCE_PLACEMENT]) as $row) {
                 if (!$db->update('UPDATE Dashboard SET widget_id = :old WHERE Dashboard_id = :id', ['old' => (int) $row['new_id'], 'id' => (int) $row['old_id']])) {
                     throw new \RuntimeException('could not move a dashboard placement back');
                 }
@@ -963,9 +969,9 @@ final class Switchover
                 throw new \RuntimeException('could not clear the placement map rows');
             }
 
-            foreach ($this->readChecked('SELECT old_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_QL_HIDDEN]) as $row) {
+            foreach ($this->readChecked('SELECT old_id FROM spaces_import_map WHERE source = :s', 'move the dashboard widget and quick links back', ['s' => self::SOURCE_QL_HIDDEN]) as $row) {
                 $id = (int) $row['old_id'];
-                $current_rows = $this->readChecked('SELECT link_key FROM core_quicklinks_hidden WHERE core_quicklinks_hidden_id = :id', ['id' => $id]);
+                $current_rows = $this->readChecked('SELECT link_key FROM core_quicklinks_hidden WHERE core_quicklinks_hidden_id = :id', 'move the dashboard widget and quick links back', ['id' => $id]);
                 $current = $current_rows[0] ?? null;
                 $old_key = $current ? ($reverse_hidden[$current['link_key']] ?? null) : null;
 
@@ -978,9 +984,9 @@ final class Switchover
             }
 
             foreach ([['core_quicklinks', 'core_quicklinks_id', self::SOURCE_QL_SITE], ['core_quicklinks_mine', 'core_quicklinks_mine_id', self::SOURCE_QL_MINE]] as [$table, $pk, $source]) {
-                foreach ($this->readChecked('SELECT old_id FROM spaces_import_map WHERE source = :s', ['s' => $source]) as $row) {
+                foreach ($this->readChecked('SELECT old_id FROM spaces_import_map WHERE source = :s', 'move the dashboard widget and quick links back', ['s' => $source]) as $row) {
                     $id = (int) $row['old_id'];
-                    $current_rows = $this->readChecked("SELECT url_link FROM {$table} WHERE {$pk} = :id", ['id' => $id]);
+                    $current_rows = $this->readChecked("SELECT url_link FROM {$table} WHERE {$pk} = :id", 'move the dashboard widget and quick links back', ['id' => $id]);
                     $current = $current_rows[0] ?? null;
                     $old_url = $current
                         ? $this->rewriteUrl((string) $current['url_link'], $sp_url, (string) $dr_url, $sp_rooms_url, (string) $checkout_url)
@@ -1018,7 +1024,7 @@ final class Switchover
         }
 
         try {
-            foreach ($this->readChecked('SELECT new_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_REDIRECT]) as $row) {
+            foreach ($this->readChecked('SELECT new_id FROM spaces_import_map WHERE source = :s', 'remove the redirects', ['s' => self::SOURCE_REDIRECT]) as $row) {
                 if (!$db->update('UPDATE core_redirects SET deleted = 1 WHERE core_redirects_id = :id', ['id' => (int) $row['new_id']])) {
                     throw new \RuntimeException('could not retire a redirect');
                 }
@@ -1061,7 +1067,7 @@ final class Switchover
         }
 
         try {
-            $map_rows = $this->readChecked('SELECT old_id, new_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_PAGE]);
+            $map_rows = $this->readChecked('SELECT old_id, new_id FROM spaces_import_map WHERE source = :s', 'move the page back', ['s' => self::SOURCE_PAGE]);
             $map = $map_rows[0] ?? null;
 
             $before_json = Settings::get($this->core, self::PAGE_BEFORE);
@@ -1092,14 +1098,17 @@ final class Switchover
                 // tell "recorded as NULL on purpose" from "never recorded
                 // at all" — both read as null through it — and a NULL
                 // is_published must come back as NULL, not silently
-                // become 1.
-                $restore_published = array_key_exists('dr_is_published', $before) ? $before['dr_is_published'] : 1;
+                // become 1. is_array() guards against $before itself being
+                // null (Fix round 2, N3) — PAGE_BEFORE unset while a 'page'
+                // map row somehow still exists — which array_key_exists()
+                // cannot be handed directly.
+                $restore_published = (is_array($before) && array_key_exists('dr_is_published', $before)) ? $before['dr_is_published'] : 1;
 
                 if (!$db->update('UPDATE core_pages SET is_published = :pub WHERE core_pages_id = :id', ['pub' => $restore_published, 'id' => $dr_id])) {
                     throw new \RuntimeException('could not republish Desk Reservations');
                 }
 
-                foreach ($this->readChecked('SELECT old_id, new_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_NAV]) as $row) {
+                foreach ($this->readChecked('SELECT old_id, new_id FROM spaces_import_map WHERE source = :s', 'move the page back', ['s' => self::SOURCE_NAV]) as $row) {
                     if (!$db->update('UPDATE core_nav_items SET core_pages_id = :p WHERE core_nav_items_id = :id', ['p' => (int) $row['new_id'], 'id' => (int) $row['old_id']])) {
                         throw new \RuntimeException('could not repoint a menu item back');
                     }
@@ -1108,7 +1117,7 @@ final class Switchover
                     throw new \RuntimeException('could not clear the menu map rows');
                 }
 
-                foreach ($this->readChecked('SELECT old_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_NAV_OFF]) as $row) {
+                foreach ($this->readChecked('SELECT old_id FROM spaces_import_map WHERE source = :s', 'move the page back', ['s' => self::SOURCE_NAV_OFF]) as $row) {
                     if (!$db->update('UPDATE core_nav_items SET is_active = 1 WHERE core_nav_items_id = :id', ['id' => (int) $row['old_id']])) {
                         throw new \RuntimeException('could not reactivate a menu item');
                     }
@@ -1147,7 +1156,7 @@ final class Switchover
         }
 
         try {
-            foreach ($this->readChecked('SELECT old_id FROM spaces_import_map WHERE source = :s', ['s' => self::SOURCE_ROLE_GRANT_SWITCH]) as $row) {
+            foreach ($this->readChecked('SELECT old_id FROM spaces_import_map WHERE source = :s', 'take back the Spaces User role', ['s' => self::SOURCE_ROLE_GRANT_SWITCH]) as $row) {
                 if (!$db->update('DELETE FROM user_roles_lu WHERE urlu_id = :id', ['id' => (int) $row['old_id']])) {
                     throw new \RuntimeException('could not take back a Spaces User grant');
                 }
@@ -1279,9 +1288,24 @@ final class Switchover
         return $date . ', ' . $time;
     }
 
-    /** Any Switchover-sourced map row at all — a switch() that stopped before its last step still left some of these. */
+    /**
+     * Any Switchover-sourced map row at all — a switch() that stopped
+     * before its last step still left some of these — OR PAGE_BEFORE still
+     * set (Fix round 2, N1): a rooms-only site with no Checkout page and
+     * nobody to grant Spaces User to can fail on a step AFTER the page
+     * move (redirects, the widget/quick links) having written no map row
+     * at all for that move — movePage()'s rooms-only branch
+     * (no $P_dr) never calls recordMap(), since there is nothing to
+     * unpublish or repoint menu items from — yet it still wrote PAGE_BEFORE
+     * and changed the page's own roles, which a rollback must still be
+     * able to undo.
+     */
     private function hasAnythingToRollBack(): bool
     {
+        if (Settings::get($this->core, self::PAGE_BEFORE) !== null) {
+            return true;
+        }
+
         $db = $this->core->db;
 
         foreach ([
@@ -1425,11 +1449,15 @@ final class Switchover
      * spaces_import_map through a bare $db->select(...) ?: [] cannot tell
      * a truly empty result from a failed read, and would otherwise go on
      * to delete that source's map rows having restored nothing from them.
-     * Mirrors Conference\TrackPicks::read_checked().
+     * Mirrors Conference\TrackPicks::read_checked(). $step names what this
+     * read is for (Fix round 2, N4), in the same words as that step's own
+     * begin_transaction() failure message, so a genuinely failed read
+     * reports exactly which step it stopped rather than a generic "a row
+     * this step needed".
      *
      * @return list<array<string,mixed>>
      */
-    private function readChecked(string $sql, array $bind = []): array
+    private function readChecked(string $sql, string $step, array $bind = []): array
     {
         $db = $this->core->db;
         $before = $db->error_array;
@@ -1444,7 +1472,7 @@ final class Switchover
         }
 
         if ($failed) {
-            throw new \RuntimeException('could not read a row this step needed');
+            throw new \RuntimeException("could not read a row needed to {$step}");
         }
 
         return is_array($rows) ? $rows : [];

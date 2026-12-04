@@ -704,7 +704,10 @@ trait Desks
         $site_admin = Authentication::is_allowed($this->session['user_roles'] ?? [], [1, 2]);
         if ($site_admin) {
             $switched = $this->spaces_live() && Settings::get($this->core, Switchover::SWITCHED_AT) !== null;
-            $partial = (new Switchover($this->core, new Importer($this->core)))->partial();
+            // Fix round 2, N5: partial() is a query of its own
+            // (spaces_import_map, PAGE_BEFORE) — skip it once $switched
+            // already answers the question, rather than asking twice.
+            $partial = !$switched && (new Switchover($this->core, new Importer($this->core)))->partial();
 
             if ($switched || $partial) {
                 $tools[] = ['import', 'fa-rotate-left', 'Switch and rollback'];
