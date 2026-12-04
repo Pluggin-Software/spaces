@@ -9,6 +9,7 @@ use estuaries_modules\Spaces\Access;
 use estuaries_modules\Spaces\DeskBookings;
 use estuaries_modules\Spaces\Holidays;
 use estuaries_modules\Spaces\Inventory;
+use estuaries_modules\Spaces\RoomBookings;
 use estuaries_modules\Spaces\Spaces;
 use ReflectionClass;
 use ReflectionProperty;
@@ -280,6 +281,16 @@ trait SpacesHarness
             new Holidays($this->db),
             $this->spaces->desk_calendar_id()
         );
+    }
+
+    /**
+     * A RoomBookings over the harness's database and its RecordingCalendar.
+     * Each room carries its own calendar (spaces.google_calendar_id); the
+     * harness's rooms have none unless a test gives one.
+     */
+    protected function roomBookings(): RoomBookings
+    {
+        return new RoomBookings($this->core, $this->spaces->calendar_override, new Inventory($this->db));
     }
 
     /**
