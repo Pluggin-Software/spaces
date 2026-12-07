@@ -28,7 +28,7 @@ $config = [
     // Reservations' own key, so Switch can carry a person's hidden quick
     // link across (action:DeskReservations:index -> action:Spaces:index).
     'quick_actions'       => [
-        'index' => ['label' => 'Reserve a desk', 'icon' => 'fa-chair', 'group' => 'reserve', 'order' => 30],
+        'index' => ['label' => 'Reserve a desk', 'icon' => 'fa-chair-office', 'group' => 'reserve', 'order' => 30],
         'rooms' => ['label' => 'Book a room', 'icon' => 'fa-door-open', 'group' => 'reserve', 'order' => 20],
     ],
     /*

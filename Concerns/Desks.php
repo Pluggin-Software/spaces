@@ -641,7 +641,7 @@ trait Desks
     private function tabs_nav(string $current): string
     {
         $tabs = [
-            'desks' => ['href' => $this->links['index'] ?? '', 'label' => 'Desks', 'icon' => 'fa-chair'],
+            'desks' => ['href' => $this->links['index'] ?? '', 'label' => 'Desks', 'icon' => 'fa-chair-office'],
             'rooms' => ['href' => $this->links['rooms'] ?? '', 'label' => 'Rooms', 'icon' => 'fa-door-open'],
             'mine'  => ['href' => $this->links['mine'] ?? '', 'label' => 'My bookings', 'icon' => 'fa-calendar-check'],
         ];
