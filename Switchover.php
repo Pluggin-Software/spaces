@@ -198,6 +198,19 @@ final class Switchover
             $steps[] = $problem;
         }
 
+        // Important 4 (final review): a hard failure in Step 1 — a row
+        // that could not be brought in, a claim stuck by a run that never
+        // finished, a transaction that could not even start, or (since
+        // grantSpacesUser() calls grantOne() on this SAME Importer
+        // instance) a Spaces User grant that failed — must stop the Switch
+        // here. Carrying on past it meant Step 6 turned Desk Reservations
+        // off over a booking or a grant that, in fact, never made it into
+        // Spaces; the bookings that failed were then no longer live
+        // anywhere.
+        if ($this->importer->hardFailures() !== []) {
+            return $this->stepFailed($steps, 'Nothing was switched: fix the problems above, then try again.');
+        }
+
         // Step 2: Meetings' room bookings, through the map only.
         $meetings = $this->rewriteMeetings();
         if (!$meetings['ok']) {
@@ -209,8 +222,13 @@ final class Switchover
         if ($meetings['applicable']) {
             $steps[] = 'Moved ' . self::noun($meetings['moved'], 'meeting room booking', 'meeting room bookings') . ' to Spaces.';
             if ($meetings['unmatched'] > 0) {
+                // Minor 8 (final review): in Spaces mode the room is not
+                // held at all — the old sentence said this booking "keeps
+                // their Checkout booking," but nothing holds the room for
+                // it any more, and the leftover Checkout hold (and its
+                // calendar event) is never released on its own.
                 $steps[] = self::noun($meetings['unmatched'], 'meeting room booking', 'meeting room bookings')
-                    . ' had no match and ' . ($meetings['unmatched'] === 1 ? 'keeps' : 'keep') . ' their Checkout booking.';
+                    . ' had no match; ' . ($meetings['unmatched'] === 1 ? 'its room is' : 'their rooms are') . ' not held in Spaces.';
             }
             if ($meetings['unmatched_rooms'] > 0) {
                 $steps[] = self::noun($meetings['unmatched_rooms'], 'meeting room', 'meeting rooms')
@@ -316,6 +334,10 @@ final class Switchover
             return $this->stepFailed($steps, $page['message'] ?? 'could not move the Spaces page back', $made_since);
         }
         $steps[] = 'Moved the Spaces page back and republished Desk Reservations.';
+        if (!empty($page['note'])) {
+            // Minor 3 (final review): a corrupt PAGE_BEFORE's own note.
+            $steps[] = $page['note'];
+        }
 
         $roles = $this->revokeSwitchRoleGrants();
         if (!$roles['ok']) {
@@ -364,6 +386,20 @@ final class Switchover
      * throws instead, so that failure stops this step rather than silently
      * doing nothing.
      *
+     * Important 3 (final review): re-derives BOTH columns from the row's
+     * CURRENT asset_checkout_id/room_assets_id through the map on EVERY
+     * Switch, rather than only filling a NULL spaces_booking_id/
+     * room_spaces_id. After Rollback leaves a row's Spaces ids stale (they
+     * are never cleared — "the Meetings rewrite has no map row and no
+     * rollback" stays true), a meeting re-booked or moved in Checkout
+     * before a second Switch would otherwise be skipped by an IS NULL
+     * filter and keep pointing at the OLD, pre-rollback Spaces copy. A row
+     * already pointing at the right id is left untouched (no write, no
+     * count), so a plain re-Switch of an already-correct row never
+     * re-counts as "moved"; one with no match at all is cleared to NULL
+     * (never a stale fallback, the same "never fall back" rule the room
+     * side already followed).
+     *
      * @return array{ok:bool, applicable?:bool, moved?:int, unmatched?:int, unmatched_rooms?:int, skipped?: list<string>, message?:string}
      */
     private function rewriteMeetings(): array
@@ -401,16 +437,27 @@ final class Switchover
         try {
             foreach ($tables as $table => $pk) {
                 foreach ($this->readChecked(
-                    "SELECT {$pk} AS id, asset_checkout_id FROM {$table}
-                      WHERE asset_checkout_id IS NOT NULL AND spaces_booking_id IS NULL",
+                    "SELECT {$pk} AS id, asset_checkout_id, spaces_booking_id FROM {$table}
+                      WHERE asset_checkout_id IS NOT NULL",
                     'move meeting room bookings'
                 ) as $row) {
                     $new_booking = $this->importer->mapped('room_booking', (int) $row['asset_checkout_id']);
+                    $current     = $row['spaces_booking_id'] !== null ? (int) $row['spaces_booking_id'] : null;
 
+                    // Counted every Switch, whether or not anything is
+                    // actually written below — a row with no match stays
+                    // reported as unmatched even on a later re-Switch that
+                    // already found no match the time before.
                     if ($new_booking === null) {
                         $unmatched++;
+                    }
 
+                    if ($new_booking === $current) {
                         continue;
+                    }
+
+                    if ($new_booking !== null) {
+                        $moved++;
                     }
 
                     if (!$db->update(
@@ -419,8 +466,6 @@ final class Switchover
                     )) {
                         throw new \RuntimeException("could not move a {$table} row's room booking");
                     }
-
-                    $moved++;
                 }
 
                 // A room with no match leaves the date with no room at all
@@ -429,15 +474,18 @@ final class Switchover
                 // until its room is set again by hand (an accepted
                 // consequence, module CLAUDE.md).
                 foreach ($this->readChecked(
-                    "SELECT {$pk} AS id, room_assets_id FROM {$table}
-                      WHERE room_assets_id IS NOT NULL AND room_spaces_id IS NULL",
+                    "SELECT {$pk} AS id, room_assets_id, room_spaces_id FROM {$table}
+                      WHERE room_assets_id IS NOT NULL",
                     'move meeting room bookings'
                 ) as $row) {
-                    $new_room = $this->importer->mapped('room', (int) $row['room_assets_id']);
+                    $new_room     = $this->importer->mapped('room', (int) $row['room_assets_id']);
+                    $current_room = $row['room_spaces_id'] !== null ? (int) $row['room_spaces_id'] : null;
 
                     if ($new_room === null) {
                         $unmatched_rooms++;
+                    }
 
+                    if ($new_room === $current_room) {
                         continue;
                     }
 
@@ -786,15 +834,22 @@ final class Switchover
      * ('/apps/desk-reservations-old') is left alone in both directions,
      * since restorePlacementsAndQuickLinks() calls this with the arguments
      * swapped to undo the same rewrite.
+     *
+     * $to_prefix/$exact_to are nullable (Minor 2, final review): calling
+     * this in reverse (restorePlacementsAndQuickLinks()) with a page now
+     * missing — no Desk Reservations page, or no Checkout page, to
+     * restore the link to — passes null rather than an empty string, so a
+     * match returns null ("leave this link alone") instead of blanking
+     * the stored url_link to ''.
      */
-    private function rewriteUrl(string $url, ?string $from_prefix, string $to_prefix, ?string $exact_from, string $exact_to): ?string
+    private function rewriteUrl(string $url, ?string $from_prefix, ?string $to_prefix, ?string $exact_from, ?string $exact_to): ?string
     {
         if ($exact_from !== null && $url === $exact_from) {
             return $exact_to;
         }
 
         if ($from_prefix !== null && $from_prefix !== '' && self::matchesPrefixSegment($url, $from_prefix)) {
-            return $to_prefix . substr($url, strlen($from_prefix));
+            return $to_prefix !== null ? $to_prefix . substr($url, strlen($from_prefix)) : null;
         }
 
         return null;
@@ -1001,8 +1056,11 @@ final class Switchover
                     $id = (int) $row['old_id'];
                     $current_rows = $this->readChecked("SELECT url_link FROM {$table} WHERE {$pk} = :id", 'move the dashboard widget and quick links back', ['id' => $id]);
                     $current = $current_rows[0] ?? null;
+                    //Minor 2 (final review): $dr_url/$checkout_url pass
+                    //through nullable — a page now missing means "leave
+                    //this link alone," never "blank it to ''."
                     $old_url = $current
-                        ? $this->rewriteUrl((string) $current['url_link'], $sp_url, (string) $dr_url, $sp_rooms_url, (string) $checkout_url)
+                        ? $this->rewriteUrl((string) $current['url_link'], $sp_url, $dr_url, $sp_rooms_url, $checkout_url)
                         : null;
 
                     if ($old_url !== null && !$db->update("UPDATE {$table} SET url_link = :old WHERE {$pk} = :id", ['old' => $old_url, 'id' => $id])) {
@@ -1070,6 +1128,15 @@ final class Switchover
      * is_published is restored to exactly what it was before Switch, NULL
      * included (Fix round 1, M1), from PAGE_BEFORE's own 'dr_is_published'
      * rather than hard-coded back to 1.
+     *
+     * Minor 3 (final review): PAGE_BEFORE failing to decode as a JSON
+     * object — corrupt, truncated, or simply not an array — used to
+     * collapse to `[]` and go on to restore parent_id 0 and blank roles,
+     * which opens the Spaces page to EVERYONE. A decode failure instead
+     * takes the restrictive choice: the Spaces page's current parent/
+     * order/roles are left exactly as they are, and the result carries a
+     * 'note' naming what happened so rollback() can surface it as its own
+     * step sentence.
      */
     private function restorePage(): array
     {
@@ -1079,12 +1146,24 @@ final class Switchover
             return ['ok' => false, 'message' => 'could not start a transaction to move the page back; nothing was changed'];
         }
 
+        $note = null;
+
         try {
             $map_rows = $this->readChecked('SELECT old_id, new_id FROM spaces_import_map WHERE source = :s', 'move the page back', ['s' => self::SOURCE_PAGE]);
             $map = $map_rows[0] ?? null;
 
             $before_json = Settings::get($this->core, self::PAGE_BEFORE);
-            $before = $before_json !== null ? (json_decode($before_json, true) ?: []) : null;
+            $before = null;
+
+            if ($before_json !== null) {
+                $decoded = json_decode($before_json, true);
+
+                if (is_array($decoded)) {
+                    $before = $decoded;
+                } else {
+                    $note = "Spaces' saved page state could not be read, so its place and roles were left as they are.";
+                }
+            }
 
             if ($before !== null) {
                 $sp_row = $map ? null : $this->spacesPageRow();
@@ -1157,7 +1236,7 @@ final class Switchover
             return ['ok' => false, 'message' => 'could not move the page back'];
         }
 
-        return ['ok' => true];
+        return $note !== null ? ['ok' => true, 'note' => $note] : ['ok' => true];
     }
 
     private function revokeSwitchRoleGrants(): array

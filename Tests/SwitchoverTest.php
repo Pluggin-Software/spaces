@@ -394,6 +394,43 @@ final class SwitchoverTest extends TestCase
         self::assertNotEmpty($found);
     }
 
+    /**
+     * Important 3 (final review): rewriteMeetings() used to fill only a
+     * NULL spaces_booking_id, so after Rollback -> re-booked in Checkout
+     * -> Switch again, a meeting kept pointing at its STALE, pre-rollback
+     * Spaces copy. It must re-derive spaces_booking_id from the row's
+     * CURRENT asset_checkout_id via the map on every Switch.
+     */
+    public function testSwitchAfterRollbackRePointsAMeetingAtItsNewCheckoutBooking(): void
+    {
+        $this->page('/apps/spaces', 'Spaces');
+        $this->switchModules(['Spaces' => true]);
+
+        $this->importedRoom(old: 7, new: 70);
+        $this->importedRoomBooking(old: 100, new: 1000);
+        $this->db->exec('INSERT INTO meetings (meetings_id, room_assets_id, asset_checkout_id) VALUES (1, 7, 100)');
+
+        $first = $this->switchover()->switch(28);
+        self::assertTrue($first['ok'], implode("\n", $first['steps']));
+        self::assertSame(1000, (int) $this->rows('SELECT spaces_booking_id FROM meetings WHERE meetings_id = 1')[0]['spaces_booking_id']);
+
+        $rollback = $this->switchover()->rollback(28);
+        self::assertTrue($rollback['ok'], implode("\n", $rollback['steps']));
+
+        // Re-booked in Checkout while Checkout was live again (Rollback
+        // never clears the stale spaces_booking_id — "the Meetings
+        // rewrite has no map row and no rollback" stays true).
+        $this->db->update('UPDATE meetings SET asset_checkout_id = 200 WHERE meetings_id = 1', []);
+        $this->importedRoomBooking(old: 200, new: 2000);
+
+        $second = $this->switchover()->switch(28);
+        self::assertTrue($second['ok'], implode("\n", $second['steps']));
+
+        $row = $this->rows('SELECT spaces_booking_id, asset_checkout_id FROM meetings WHERE meetings_id = 1')[0];
+        self::assertSame(200, (int) $row['asset_checkout_id']);
+        self::assertSame(2000, (int) $row['spaces_booking_id'], "must point at the new booking's Spaces copy, not the stale one");
+    }
+
     /* =====================================================================
      * rollback()
      * ================================================================== */
@@ -874,6 +911,67 @@ final class SwitchoverTest extends TestCase
         );
     }
 
+    /**
+     * Minor 2 (final review): a quick link's url_link rewritten at Switch
+     * must be left exactly as it is on Rollback when the page it would
+     * restore to is gone by then — never blanked to ''.
+     */
+    public function testRollbackLeavesAQuickLinkAloneWhenItsPageIsGone(): void
+    {
+        $dr = $this->page('/apps/desk-reservations', 'DeskReservations', roles: '51');
+        $this->page('/apps/spaces', 'Spaces');
+        $this->switchModules(['DeskReservations' => true, 'Spaces' => true]);
+        $this->insertRow('core_quicklinks', ['link_text' => 'Desk Reservations', 'url_link' => '/apps/desk-reservations', 'deleted' => 0]);
+
+        $switch_result = $this->switchover()->switch(28);
+        self::assertTrue($switch_result['ok'], implode("\n", $switch_result['steps']));
+        self::assertSame('/apps/spaces', (string) $this->rows('SELECT url_link FROM core_quicklinks')[0]['url_link']);
+
+        // the Desk Reservations page is gone by the time Rollback runs.
+        $this->db->update('UPDATE core_pages SET deleted = 1 WHERE core_pages_id = :id', ['id' => $dr]);
+
+        $rollback_result = $this->switchover()->rollback(28);
+        self::assertTrue($rollback_result['ok'], implode("\n", $rollback_result['steps']));
+
+        self::assertSame(
+            '/apps/spaces',
+            (string) $this->rows('SELECT url_link FROM core_quicklinks')[0]['url_link'],
+            'left alone, never blanked, since the page it would restore to is gone'
+        );
+    }
+
+    /**
+     * Minor 3 (final review): a corrupt/unreadable PAGE_BEFORE must never
+     * open the Spaces page to everyone. It falls back to leaving the
+     * page's current parent/order/roles exactly as they are, and names
+     * what happened in its own step sentence.
+     */
+    public function testRollbackLeavesRolesAloneWhenPageBeforeIsCorrupt(): void
+    {
+        $this->page('/apps/desk-reservations', 'DeskReservations', roles: '51');
+        $sp = $this->page('/apps/spaces', 'Spaces');
+        $this->switchModules(['DeskReservations' => true, 'Spaces' => true]);
+
+        $switch_result = $this->switchover()->switch(28);
+        self::assertTrue($switch_result['ok'], implode("\n", $switch_result['steps']));
+
+        $roles_after_switch = (string) $this->rows('SELECT roles FROM core_pages WHERE core_pages_id = :id', ['id' => $sp])[0]['roles'];
+        self::assertNotSame('', $roles_after_switch, 'sanity: Switch must have given the page real roles to protect');
+
+        Settings::set($this->core, Switchover::PAGE_BEFORE, '{not valid json');
+
+        $rollback_result = $this->switchover()->rollback(28);
+        self::assertTrue($rollback_result['ok'], implode("\n", $rollback_result['steps']));
+
+        self::assertSame(
+            $roles_after_switch,
+            (string) $this->rows('SELECT roles FROM core_pages WHERE core_pages_id = :id', ['id' => $sp])[0]['roles'],
+            'never opened to everyone (blank roles) — left exactly as Switch set them'
+        );
+        $found = array_filter($rollback_result['steps'], static fn (string $s): bool => str_contains($s, 'could not be read'));
+        self::assertNotEmpty($found, 'the corrupt PAGE_BEFORE must surface its own step sentence');
+    }
+
     /** M3: a [Spaces] Admin who is not also a Super User or Admin sees the import form, never the Switch button. */
     public function testRoutImportHidesTheSwitchButtonFromASpacesAdminOnly(): void
     {
@@ -902,8 +1000,16 @@ final class SwitchoverTest extends TestCase
         self::assertStringContainsString('Only a Super User or Admin', $html);
     }
 
-    /** M5: a problem Importer::run() reports in step 1 shows on screen as its own step sentence. */
-    public function testSwitchSurfacesImporterProblemsAsSteps(): void
+    /**
+     * M5 / Important 4 (final review): a problem Importer::run() reports
+     * in Step 1 shows on screen as its own step sentence — AND, when it is
+     * a hard failure (here: a claim stuck by an earlier run that never
+     * finished), the Switch must stop before Step 2 rather than carry on
+     * and turn Desk Reservations off over a desk that never made it into
+     * Spaces. Before Important 4 this asserted $result['ok'] === true,
+     * which was exactly the bug.
+     */
+    public function testSwitchSurfacesImporterProblemsAsStepsAndStopsOnAHardFailure(): void
     {
         $this->expects_db_errors = true; // the claim's own UNIQUE collision is genuine (Importer Fix round 2, N5's own convention).
         $this->page('/apps/spaces', 'Spaces');
@@ -913,9 +1019,46 @@ final class SwitchoverTest extends TestCase
 
         $result = $this->switchover()->switch(28);
 
-        self::assertTrue($result['ok'], implode("\n", $result['steps']));
+        self::assertFalse($result['ok']);
+        self::assertStringContainsString('Nothing was switched', (string) $result['message']);
         $found = array_filter($result['steps'], static fn (string $s): bool => str_contains($s, 'claimed by an earlier run that never finished'));
-        self::assertNotEmpty($found, 'importer problems must surface as their own step sentences');
+        self::assertNotEmpty($found, 'importer problems must still surface as their own step sentences');
+        // Step 2 onward never ran: no page map row, SWITCHED_AT never set.
+        self::assertSame(0, (int) $this->rows("SELECT COUNT(*) AS n FROM spaces_import_map WHERE source = 'page'")[0]['n']);
+        self::assertNull(Settings::get($this->core, Switchover::SWITCHED_AT));
+    }
+
+    /**
+     * Important 4 (final review): a grantOne() failure during the Switch's
+     * own Spaces User grants (grantSpacesUser(), the SAME Importer
+     * instance Step 1 ran through) must also stop the Switch before Step
+     * 2 — it used to roll back silently with no problem line at all.
+     */
+    public function testSwitchStopsWhenASpacesUserGrantFails(): void
+    {
+        $this->expects_db_errors = true; // the trigger-forced map insert failure is genuine.
+        $this->page('/apps/desk-reservations', 'DeskReservations', roles: '3');
+        $this->page('/apps/spaces', 'Spaces');
+        $this->switchModules(['DeskReservations' => true, 'Spaces' => true]);
+        $this->person(41, 'Jamie', 'Lee');
+        $this->db->exec(
+            "CREATE TRIGGER fail_role_grant_switch_map
+             BEFORE INSERT ON spaces_import_map
+             WHEN NEW.source = 'role_grant_switch'
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END"
+        );
+
+        $result = $this->switchover()->switch(28);
+
+        $this->db->exec('DROP TRIGGER fail_role_grant_switch_map');
+
+        self::assertFalse($result['ok']);
+        self::assertStringContainsString('Nothing was switched', (string) $result['message']);
+        $found = array_filter($result['steps'], static fn (string $s): bool => str_contains($s, 'Could not grant a Spaces role'));
+        self::assertNotEmpty($found, 'the failed grant must surface as its own step sentence');
+        self::assertFalse($this->holds(41, 901), 'the grant must not have landed with no map row to undo it by');
+        self::assertSame(0, (int) $this->rows("SELECT COUNT(*) AS n FROM spaces_import_map WHERE source = 'page'")[0]['n']);
+        self::assertNull(Settings::get($this->core, Switchover::SWITCHED_AT));
     }
 
     /** M6: a page on a different site is never seen as this site's Spaces page. */
