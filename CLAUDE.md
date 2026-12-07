@@ -111,6 +111,43 @@ Approver`, and everyone who could open **any** live Desk Reservations page
 every such page — a page with blank roles, or roles holding `3`, means
 every active account).
 
+**`Importer::run()` reconciles every already-mapped booking against its
+current source on every run** (`reconcile()`, called at the end of `run()`
+— the same re-run Switch's own Step 1 performs, so a plain "Bring in"
+re-run reconciles too): until Switch, Desk Reservations and Checkout stay
+the live record, so for every `desk_booking`/`room_booking` map row the
+importer itself created (`adopted = 0` — never an adopted row, never a row
+made natively in Spaces with no map row at all), the source wins. A desk
+booking's Spaces copy is canceled when its `DeskReservations` row is gone
+(a hard DELETE there, root CLAUDE.md's "DeskReservations has no deleted
+column"). A room booking's Spaces copy is canceled when its `asset_checkout`
+row is gone or `deleted`; otherwise its `status`/`approved_by` (recomputed
+exactly as `importRoomBookings()` computes them on the way in),
+`starts_at`/`ends_at`, `deny_reason` and `deleted` are refreshed from the
+source, and its `spaces_id` is re-derived from the source's **current**
+`assets_id` through the room map — a booking moved to another room in
+Checkout after Bring in moves in Spaces too, rather than keeping its stale
+room forever. A room moved to an asset not mapped into Spaces at all keeps
+its current (stale) `spaces_id` — the same as the import, which never even
+reads a booking of an unmapped room — rather than guessing or nulling a
+column that is `NOT NULL`. A source row that became (or stayed) an owner
+assignment (`to_date` blank or `indefinite_lease = 1`) is left exactly as
+it is, the same rule `importRoomBookings()` applies on first import, rather
+than ever writing a NULL `ends_at`, which the column's own `NOT NULL`
+would refuse outright. Every read reconcile makes goes through its own
+`readChecked()` (mirroring `Switchover::readChecked()`, since the two
+classes share no base to hang one copy on): a genuinely failed SELECT is
+never read as "the source row is gone" and used to cancel a booking it
+could not actually see, and a failed UPDATE is never a silent skip —
+both are **hard failures** (`hardFailures()` — see `switch()`'s own Step 1
+check, further down), exactly like a `claimedInsert()` row that could not
+be brought in. Every read is bulked
+into one or a few chunked `IN (...)` reads per source table
+(`selectByIds()`, `RECONCILE_CHUNK_SIZE` ids at a time) rather than two
+SELECTs per already-mapped row — a site with thousands of already-imported
+bookings was otherwise costing thousands of extra queries on every re-run,
+since Switch's Step 1 runs one every time.
+
 **`Spaces::$spaces_live_override`** is a test's seam ahead of
 `spaces_live()`'s real body, `Switchover::live($this->core)`.
 
@@ -163,8 +200,15 @@ in one of `Switchover`'s own — `DB` cannot nest them): re-run the importer;
 grant `[Spaces] User` to everyone `Importer::user_grantees()` names, via
 `Importer::grantOne()` itself with `$source = 'role_grant_switch'` (reused,
 never duplicated — distinct from the importer's own `'role_grant'` so
-rollback can tell its own grants from the importer's Admin/Approver ones);
-rewrite `meetings`/`meeting_occurrences`' `asset_checkout_id` →
+rollback can tell its own grants from the importer's Admin/Approver ones).
+After both of those, `switch()` reads `Importer::hardFailures()` — a claim
+stuck by an earlier run, a row that could not be brought in, a reconcile
+read or write that failed, a transaction that could not start, or a role
+grant that failed, as opposed to a merely informational `$problems` line —
+and stops the whole Switch there when it is non-empty, before Step 2 ever
+runs, rather than carry on with Desk Reservations and Checkout no longer
+the live record over a booking or a grant that never actually happened.
+Only then does it rewrite `meetings`/`meeting_occurrences`' `asset_checkout_id` →
 `spaces_booking_id` and `room_assets_id` → `room_spaces_id` through
 `Importer::mapped()` (old columns never cleared, each rewritten
 independently of the other; each table is checked for both columns on its

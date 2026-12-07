@@ -11,6 +11,7 @@ use estuaries_modules\Spaces\Tests\Support\RecordingCalendar;
 use estuaries_modules\Spaces\Tests\Support\SpacesHarness;
 use estuaries_modules\Spaces\Tests\Support\SpacesSchema;
 use PHPUnit\Framework\TestCase;
+use ReflectionMethod;
 
 /**
  * The importer ("Bring in desks and rooms", Task 14): copies Desk
@@ -1265,6 +1266,244 @@ final class ImporterTest extends TestCase
 
         self::assertSame(0, $result['reconciled']['room_booking']);
         self::assertSame('booked', $this->rows("SELECT status FROM spaces_bookings WHERE spaces_bookings_id = {$booking_id}")[0]['status']);
+    }
+
+    /* =====================================================================
+     * RECONCILE, FIX ROUND 4 (re-review): a failed read must never cancel
+     * or change anything (Important 1); a failed write is a hard failure,
+     * not a silent skip (Important 2); room reconcile refreshes spaces_id,
+     * approved_by and deleted, and never writes a NULL ends_at for a row
+     * that became an owner assignment (Important 3); every read is bulked,
+     * never two SELECTs per already-mapped row (Important 4).
+     * ================================================================== */
+
+    /**
+     * Important 1: DB::select() answers [] on a genuine statement error the
+     * same way it does for "no rows" — reconcile must tell the two apart
+     * rather than reading a failed read as "the DeskReservations row is
+     * gone" and cancelling a booking it never actually looked at.
+     */
+    public function testReconcileNeverCancelsADeskBookingWhenTheSourceReadFails(): void
+    {
+        $this->drDesk(1, '0101', 'A');
+        $this->drBooking(10, desk: 1, user: 28, date: $this->workday(3));
+        $importer = $this->importer();
+        $importer->run(null, '');
+
+        $new_id = (int) $this->rows("SELECT new_id FROM spaces_import_map WHERE source = 'desk_booking' AND old_id = 10")[0]['new_id'];
+
+        //the source row really is gone now too — a correct read would
+        //cancel this booking, but the read itself must fail first.
+        $this->db->delete('DELETE FROM DeskReservations WHERE DeskReservations_id = :id', ['id' => 10]);
+
+        $this->expects_db_errors = true;
+        $this->db->exec('ALTER TABLE DeskReservations RENAME COLUMN DeskReservations_id TO DeskReservations_id_renamed');
+
+        $method = new ReflectionMethod(Importer::class, 'reconcileDeskBookings');
+        $method->setAccessible(true);
+        $problems = [];
+        $count = $method->invokeArgs($importer, [&$problems]);
+
+        self::assertSame(0, $count);
+        self::assertNotEmpty($importer->hardFailures());
+        self::assertSame('booked', $this->rows("SELECT status FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0]['status']);
+    }
+
+    /** Important 1, the room side: the same failed-read guard against asset_checkout. */
+    public function testReconcileNeverCancelsARoomBookingWhenTheSourceReadFails(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->asset(7, 3, 'Board Room');
+        $day = $this->workday(6);
+        $this->checkoutRow(100, assets: 7, from: "$day 09:00:00", to: "$day 10:00:00");
+        $importer = $this->importer();
+        $importer->run(3, '');
+
+        $new_id = (int) $this->rows("SELECT new_id FROM spaces_import_map WHERE source = 'room_booking' AND old_id = 100")[0]['new_id'];
+
+        //canceled at the source too — a correct read would cancel this
+        //booking, but the read itself must fail first.
+        $this->db->update('UPDATE asset_checkout SET deleted = 1 WHERE asset_checkout_id = 100', []);
+
+        $this->expects_db_errors = true;
+        $this->db->exec('ALTER TABLE asset_checkout RENAME COLUMN assets_id TO assets_id_renamed');
+
+        $method = new ReflectionMethod(Importer::class, 'reconcileRoomBookings');
+        $method->setAccessible(true);
+        $problems = [];
+        $count = $method->invokeArgs($importer, [&$problems]);
+
+        self::assertSame(0, $count);
+        self::assertNotEmpty($importer->hardFailures());
+        self::assertSame('booked', $this->rows("SELECT status FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0]['status']);
+    }
+
+    /** Important 2: a failed UPDATE must be reported and counted as a hard failure, not a silent skip. */
+    public function testReconcileReportsAFailedDeskCancelAsAHardFailure(): void
+    {
+        $this->drDesk(1, '0101', 'A');
+        $this->drBooking(10, desk: 1, user: 28, date: $this->workday(3));
+        $this->importer()->run(null, '');
+
+        $new_id = (int) $this->rows("SELECT new_id FROM spaces_import_map WHERE source = 'desk_booking' AND old_id = 10")[0]['new_id'];
+        $this->db->delete('DELETE FROM DeskReservations WHERE DeskReservations_id = :id', ['id' => 10]);
+
+        $this->expects_db_errors = true;
+        $this->db->exec(
+            "CREATE TRIGGER fail_desk_cancel
+             BEFORE UPDATE ON spaces_bookings
+             WHEN NEW.status = 'canceled'
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END"
+        );
+
+        $second = $this->importer()->run(null, '');
+
+        self::assertSame(0, $second['reconciled']['desk_booking']);
+        self::assertNotEmpty($second['hard_failures']);
+        self::assertSame('booked', $this->rows("SELECT status FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0]['status']);
+    }
+
+    /** Important 3: a room moved at the source is moved in Spaces too, through the room map — not left pointing at its old room forever. */
+    public function testReconcileMovesARoomBookingToItsNewRoomAfterAMoveAtTheSource(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->asset(7, 3, 'Board Room');
+        $this->asset(8, 3, 'Harbor Room');
+        $day = $this->workday(6);
+        $this->checkoutRow(100, assets: 7, from: "$day 09:00:00", to: "$day 10:00:00");
+        $this->importer()->run(3, '');
+
+        $new_id = (int) $this->rows("SELECT new_id FROM spaces_import_map WHERE source = 'room_booking' AND old_id = 100")[0]['new_id'];
+        $old_room_spaces_id = (int) $this->rows("SELECT spaces_id FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0]['spaces_id'];
+        $new_room_spaces_id = (int) $this->rows("SELECT new_id FROM spaces_import_map WHERE source = 'room' AND old_id = 8")[0]['new_id'];
+        self::assertNotSame($old_room_spaces_id, $new_room_spaces_id);
+
+        //moved to a different room at the source, in Checkout.
+        $this->db->update('UPDATE asset_checkout SET assets_id = 8 WHERE asset_checkout_id = 100', []);
+
+        $second = $this->importer()->run(3, '');
+
+        self::assertSame(1, $second['reconciled']['room_booking']);
+        self::assertSame($new_room_spaces_id, (int) $this->rows("SELECT spaces_id FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0]['spaces_id']);
+    }
+
+    /** Important 3: a room moved to an asset never imported into Spaces is left pointing at its current (stale) room — never a guess, never a NULL on a NOT NULL column. */
+    public function testReconcileLeavesSpacesIdAloneWhenTheNewRoomIsNotMappedIntoSpaces(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->assetType(5, 'Vehicles');
+        $this->asset(7, 3, 'Board Room');
+        $this->asset(9, 5, 'Van 1');
+        $day = $this->workday(6);
+        $this->checkoutRow(100, assets: 7, from: "$day 09:00:00", to: "$day 10:00:00");
+        $this->importer()->run(3, '');
+
+        $new_id = (int) $this->rows("SELECT new_id FROM spaces_import_map WHERE source = 'room_booking' AND old_id = 100")[0]['new_id'];
+        $old_room_spaces_id = (int) $this->rows("SELECT spaces_id FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0]['spaces_id'];
+
+        //moved to an asset never imported into Spaces at all (a different type, never a room here).
+        $this->db->update('UPDATE asset_checkout SET assets_id = 9 WHERE asset_checkout_id = 100', []);
+
+        $this->importer()->run(3, '');
+
+        self::assertSame($old_room_spaces_id, (int) $this->rows("SELECT spaces_id FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0]['spaces_id']);
+    }
+
+    /** Important 3: approval at the source (requires_auth stays 1; only authorized_user_id changes, Checkout's own approval_approve()) copies approved_by and moves status from pending to booked. */
+    public function testReconcileCopiesTheApprovalOntoTheSpacesBooking(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->asset(7, 3, 'Board Room');
+        $day = $this->workday(6);
+        $this->checkoutRow(100, assets: 7, from: "$day 09:00:00", to: "$day 22:00:00", requires_auth: 1);
+        $this->importer()->run(3, '');
+
+        $new_id = (int) $this->rows("SELECT new_id FROM spaces_import_map WHERE source = 'room_booking' AND old_id = 100")[0]['new_id'];
+        self::assertSame('pending', $this->rows("SELECT status FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0]['status']);
+
+        $this->db->update('UPDATE asset_checkout SET authorized_user_id = 29 WHERE asset_checkout_id = 100', []);
+
+        $second = $this->importer()->run(3, '');
+
+        self::assertSame(1, $second['reconciled']['room_booking']);
+        $row = $this->rows("SELECT status, approved_by FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0];
+        self::assertSame('booked', $row['status']);
+        self::assertSame(29, (int) $row['approved_by']);
+    }
+
+    /** Important 3: deleted at the source refreshes spaces_bookings' own deleted column, not only its status. */
+    public function testReconcileRefreshesTheDeletedColumnOnARoomBooking(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->asset(7, 3, 'Board Room');
+        $day = $this->workday(6);
+        $this->checkoutRow(100, assets: 7, from: "$day 09:00:00", to: "$day 10:00:00");
+        $this->importer()->run(3, '');
+
+        $new_id = (int) $this->rows("SELECT new_id FROM spaces_import_map WHERE source = 'room_booking' AND old_id = 100")[0]['new_id'];
+        self::assertSame(0, (int) $this->rows("SELECT deleted FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0]['deleted']);
+
+        $this->db->update('UPDATE asset_checkout SET deleted = 1 WHERE asset_checkout_id = 100', []);
+
+        $this->importer()->run(3, '');
+
+        self::assertSame(1, (int) $this->rows("SELECT deleted FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0]['deleted']);
+    }
+
+    /** Important 3: a row that became an owner assignment (to_date blank or indefinite_lease) is left exactly as it is — never a NULL ends_at, which spaces_bookings' own NOT NULL column would refuse. */
+    public function testReconcileNeverWritesANullEndsAtForARowThatBecameAnOwnerAssignment(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->asset(7, 3, 'Board Room');
+        $day = $this->workday(6);
+        $this->checkoutRow(100, assets: 7, from: "$day 09:00:00", to: "$day 10:00:00");
+        $this->importer()->run(3, '');
+
+        $new_id = (int) $this->rows("SELECT new_id FROM spaces_import_map WHERE source = 'room_booking' AND old_id = 100")[0]['new_id'];
+        $before = $this->rows("SELECT starts_at, ends_at, status FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0];
+
+        //became an owner assignment at the source (AssetManager's own shape).
+        $this->db->update('UPDATE asset_checkout SET to_date = NULL, indefinite_lease = 1 WHERE asset_checkout_id = 100', []);
+
+        $second = $this->importer()->run(3, '');
+
+        self::assertSame(0, $second['reconciled']['room_booking']);
+        self::assertSame($before, $this->rows("SELECT starts_at, ends_at, status FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0]);
+    }
+
+    /**
+     * Important 4: "about 12,000 queries per run" — two SELECTs per
+     * already-mapped row would be well over 100 queries for 60 rows; bulk,
+     * chunked reads keep reconcile() to a small, row-count-independent
+     * handful regardless.
+     */
+    public function testReconcileReadsSourceTablesInBulkRatherThanPerRow(): void
+    {
+        $this->drDesk(1, '0101', 'A');
+        $this->assetType(3, 'Conference Rooms');
+        $this->asset(7, 3, 'Board Room');
+
+        $n = 30;
+        for ($i = 1; $i <= $n; $i++) {
+            $this->drBooking(100 + $i, desk: 1, user: 28, date: $this->workday($i));
+        }
+        for ($i = 1; $i <= $n; $i++) {
+            $day = $this->workday($i + 60);
+            $this->checkoutRow(200 + $i, assets: 7, from: "$day 09:00:00", to: "$day 10:00:00");
+        }
+
+        $importer = $this->importer();
+        $importer->run(3, '');
+
+        $method = new ReflectionMethod(Importer::class, 'reconcile');
+        $method->setAccessible(true);
+
+        $before = $_SESSION['db_hits'];
+        $problems = [];
+        $method->invokeArgs($importer, [&$problems]);
+        $hits = $_SESSION['db_hits'] - $before;
+
+        self::assertLessThan(20, $hits, 'reconcile() must read each source table in one or a few chunked queries, not two per already-mapped row');
     }
 
     /** Fix round 1 minor: the room-type picker's count names what it counts ("assets"), not "rooms" on every type regardless of what it turns out to hold. */

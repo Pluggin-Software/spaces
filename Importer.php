@@ -57,6 +57,22 @@ use estuaries_modules\Checkout\Checkout;
  * role grant that failed — is now also collected in hardFailures(), apart
  * from a merely informational $problems line, so Switchover can stop
  * before its own Step 2 rather than carry on as if nothing had gone wrong.
+ *
+ * FIX ROUND 4 (re-review of reconcile()): every read reconcile() makes now
+ * goes through readChecked() (mirroring Switchover::readChecked()), so a
+ * genuinely failed SELECT is a hard failure rather than read as "the source
+ * row is gone" and used to cancel a booking it could not actually see; a
+ * failed UPDATE is a hard failure too, not a silent skip. Room reconcile
+ * also re-derives spaces_id from the source's CURRENT assets_id through the
+ * room map (a room moved at the source used to keep its stale room), writes
+ * approved_by and the deleted column (previously only status was refreshed),
+ * and leaves a row that became an owner assignment (to_date blank or
+ * indefinite_lease) untouched rather than ever writing ends_at's NOT NULL
+ * column a NULL. Every read is bulked into one or a few chunked IN (...)
+ * queries per source table rather than two SELECTs per already-mapped row
+ * (selectByIds(), below) — the "about 12,000 queries per run" a large,
+ * already-imported site was costing on every re-run (Switch's Step 1 runs
+ * one every time).
  */
 class Importer
 {
@@ -321,6 +337,17 @@ class Importer
     }
 
     /**
+     * How many ids a single chunked IN (...) read carries at once (Fix
+     * round 4, Important 4: "about 12,000 queries per run" — a site with
+     * thousands of already-mapped bookings was costing two SELECTs PER ROW
+     * on every re-run, since Switch's Step 1 re-runs the importer every
+     * time). Any number comfortably under MySQL's and SQLite's own
+     * placeholder limits works; this is not tuned, just far fewer than one
+     * query per row.
+     */
+    private const RECONCILE_CHUNK_SIZE = 500;
+
+    /**
      * Important 2 (final review): a row already mapped is never revisited
      * by importDeskBookings()/importRoomBookings() above, which both skip
      * any old_id already in the map — so a booking that changed at its
@@ -342,16 +369,27 @@ class Importer
      * "DeskReservations has no deleted column"), so a canceled desk booking
      * there is a hard DELETE: gone entirely is exactly what "canceled at
      * the source" looks like. A Checkout room booking is soft-deleted, so
-     * its current `deleted`/`deny_reason`/`requires_auth` columns are read
-     * the same way importRoomBookings() itself reads them, and its times
-     * are re-copied from from_date/to_date — the Spaces copy takes the
-     * source's current times and status rather than the ones it was
-     * imported with.
+     * its current `deleted`/`deny_reason`/`requires_auth`/`approved_by`
+     * columns are read the same way importRoomBookings() itself reads them,
+     * its room is re-derived through the room map (reconcileRoomBookings(),
+     * below) and its times are re-copied from from_date/to_date — the
+     * Spaces copy takes the source's current times and status rather than
+     * the ones it was imported with.
      *
      * These writes update the importer's OWN rows (the very spaces_bookings
      * copies run() already created) — never undone by Rollback any more
      * than the rest of the importer's own rows are (root CLAUDE.md,
      * "Rollback undoes the Switch only... never the importer's own rows").
+     *
+     * Fix round 4 (re-review): every read here goes through readChecked()
+     * (mirroring Switchover::readChecked()), so a genuinely failed SELECT —
+     * which DB::select() otherwise answers the same empty array as "no
+     * rows" — stops that half of reconcile before it writes anything,
+     * rather than reading "the source row is gone" and cancelling a booking
+     * whose source it simply could not see. A failed write is reported the
+     * same way a failed read is: both are hard failures (hardFailures()),
+     * so Switch stops before its own Step 2 rather than carry on as if
+     * every booking had in fact been reconciled.
      *
      * @param list<string> $problems
      * @return array{desk_booking: int, room_booking: int}
@@ -359,8 +397,8 @@ class Importer
     private function reconcile(array &$problems): array
     {
         $counts = [
-            'desk_booking' => $this->reconcileDeskBookings(),
-            'room_booking' => $this->reconcileRoomBookings(),
+            'desk_booking' => $this->reconcileDeskBookings($problems),
+            'room_booking' => $this->reconcileRoomBookings($problems),
         ];
 
         $total = $counts['desk_booking'] + $counts['room_booking'];
@@ -379,35 +417,67 @@ class Importer
      * column, root CLAUDE.md). The desk day itself never moves at the
      * source (DeskReservations has no concept of changing a booking's
      * date), so cancellation is the only drift to reconcile here.
+     *
+     * Reads the map once, DeskReservations once (chunked) and
+     * spaces_bookings once (chunked) — never two SELECTs per mapped row
+     * (Fix round 4, Important 4) — then decides and writes in PHP.
+     *
+     * @param list<string> $problems
      */
-    private function reconcileDeskBookings(): int
+    private function reconcileDeskBookings(array &$problems): int
     {
         $db = $this->core->db;
+        $step = 'reconcile desk bookings';
+
+        try {
+            $map_rows = $this->readChecked(
+                "SELECT old_id, new_id FROM spaces_import_map WHERE source = 'desk_booking' AND new_id > 0 AND adopted = 0",
+                $step
+            );
+
+            if ($map_rows === []) {
+                return 0;
+            }
+
+            $still_there = [];
+            foreach ($this->selectByIds(
+                'DeskReservations',
+                'DeskReservations_id',
+                array_map(static fn (array $r): int => (int) $r['old_id'], $map_rows),
+                'DeskReservations_id',
+                $step
+            ) as $row) {
+                $still_there[(int) $row['DeskReservations_id']] = true;
+            }
+
+            $spaces_status = [];
+            foreach ($this->selectByIds(
+                'spaces_bookings',
+                'spaces_bookings_id',
+                array_map(static fn (array $r): int => (int) $r['new_id'], $map_rows),
+                'spaces_bookings_id, status',
+                $step
+            ) as $row) {
+                $spaces_status[(int) $row['spaces_bookings_id']] = (string) $row['status'];
+            }
+        } catch (\RuntimeException $e) {
+            $this->reportReadProblem($e->getMessage(), $problems);
+
+            return 0;
+        }
+
         $canceled = 0;
 
-        foreach ($db->select(
-            "SELECT old_id, new_id FROM spaces_import_map WHERE source = 'desk_booking' AND new_id > 0 AND adopted = 0"
-        ) ?: [] as $map_row) {
+        foreach ($map_rows as $map_row) {
             $old_id = (int) $map_row['old_id'];
             $new_id = (int) $map_row['new_id'];
 
-            $still_there = $db->select(
-                'SELECT 1 FROM DeskReservations WHERE DeskReservations_id = :id',
-                ['id' => $old_id],
-                true
-            );
-
-            if ($still_there) {
+            if (isset($still_there[$old_id])) {
                 continue;
             }
 
-            $spaces = $db->select(
-                'SELECT status FROM spaces_bookings WHERE spaces_bookings_id = :id',
-                ['id' => $new_id],
-                true
-            );
-
-            if (!$spaces || (string) $spaces['status'] === 'canceled') {
+            $status = $spaces_status[$new_id] ?? null;
+            if ($status === null || $status === 'canceled') {
                 continue;
             }
 
@@ -416,6 +486,8 @@ class Importer
                 ['id' => $new_id]
             )) {
                 $canceled++;
+            } else {
+                $this->reportReconcileWriteProblem("Desk booking #{$new_id}", $problems);
             }
         }
 
@@ -424,41 +496,89 @@ class Importer
 
     /**
      * Refreshes a mapped room booking's Spaces copy from its current
-     * Checkout row: canceled when the source is gone, deleted or canceled;
-     * otherwise its status (recomputed exactly as importRoomBookings()
-     * computes it on the way in) and its starts_at/ends_at, so a room
-     * booking moved in Checkout after Bring in takes its new times in
+     * Checkout row: canceled when the source is gone or deleted; otherwise
+     * its room (re-derived through the room map from the source's CURRENT
+     * assets_id, below), status/approved_by (recomputed exactly as
+     * importRoomBookings() computes them on the way in) and its
+     * starts_at/ends_at/deny_reason/deleted, so a room booking moved,
+     * approved or denied in Checkout after Bring in takes its new state in
      * Spaces too. Written only when something actually changed.
+     *
+     * A source row that has become (or stayed) an owner assignment
+     * (`to_date` blank or `indefinite_lease = 1`) is left exactly as it is
+     * — the same rule importRoomBookings() applies on first import — rather
+     * than writing a NULL `ends_at`, which spaces_bookings' own `NOT NULL`
+     * column would refuse outright.
+     *
+     * A room moved to an asset not mapped into Spaces at all is left
+     * pointing at its current (stale) spaces_id — the same as the import,
+     * which never even reads a booking of an unmapped room — rather than
+     * guessing or nulling a column that is `NOT NULL`.
+     *
+     * Reads the map once, spaces_bookings once (chunked), asset_checkout
+     * once (chunked) and the room map once — never two SELECTs per mapped
+     * row (Fix round 4, Important 4).
+     *
+     * @param list<string> $problems
      */
-    private function reconcileRoomBookings(): int
+    private function reconcileRoomBookings(array &$problems): int
     {
         $db = $this->core->db;
+        $step = 'reconcile room bookings';
+
+        try {
+            $map_rows = $this->readChecked(
+                "SELECT old_id, new_id FROM spaces_import_map WHERE source = 'room_booking' AND new_id > 0 AND adopted = 0",
+                $step
+            );
+
+            if ($map_rows === []) {
+                return 0;
+            }
+
+            $spaces_by_new_id = [];
+            foreach ($this->selectByIds(
+                'spaces_bookings',
+                'spaces_bookings_id',
+                array_map(static fn (array $r): int => (int) $r['new_id'], $map_rows),
+                'spaces_bookings_id, spaces_id, starts_at, ends_at, status, approved_by, deny_reason, deleted',
+                $step
+            ) as $row) {
+                $spaces_by_new_id[(int) $row['spaces_bookings_id']] = $row;
+            }
+
+            $source_by_old_id = [];
+            foreach ($this->selectByIds(
+                'asset_checkout',
+                'asset_checkout_id',
+                array_map(static fn (array $r): int => (int) $r['old_id'], $map_rows),
+                'asset_checkout_id, assets_id, deleted, deny_reason, requires_auth, authorized_user_id, from_date, to_date, indefinite_lease',
+                $step
+            ) as $row) {
+                $source_by_old_id[(int) $row['asset_checkout_id']] = $row;
+            }
+
+            $room_map = $this->mappedOldIds('room');
+        } catch (\RuntimeException $e) {
+            $this->reportReadProblem($e->getMessage(), $problems);
+
+            return 0;
+        }
+
         $updated = 0;
 
-        foreach ($db->select(
-            "SELECT old_id, new_id FROM spaces_import_map WHERE source = 'room_booking' AND new_id > 0 AND adopted = 0"
-        ) ?: [] as $map_row) {
+        foreach ($map_rows as $map_row) {
             $old_id = (int) $map_row['old_id'];
             $new_id = (int) $map_row['new_id'];
 
-            $spaces = $db->select(
-                'SELECT starts_at, ends_at, status FROM spaces_bookings WHERE spaces_bookings_id = :id',
-                ['id' => $new_id],
-                true
-            );
-
-            if (!$spaces) {
+            $spaces = $spaces_by_new_id[$new_id] ?? null;
+            if ($spaces === null) {
                 continue;
             }
 
-            $source = $db->select(
-                'SELECT deleted, deny_reason, requires_auth, authorized_user_id, from_date, to_date
-                   FROM asset_checkout WHERE asset_checkout_id = :id',
-                ['id' => $old_id],
-                true
-            );
+            $source = $source_by_old_id[$old_id] ?? null;
 
-            if (!$source) {
+            if ($source === null) {
                 //gone entirely at the source: as canceled as a deleted row.
                 if ((string) $spaces['status'] === 'canceled') {
                     continue;
@@ -469,10 +589,30 @@ class Importer
                     ['id' => $new_id]
                 )) {
                     $updated++;
+                } else {
+                    $this->reportReconcileWriteProblem('The booking of ' . $this->roomLabel((int) $spaces['spaces_id']), $problems);
                 }
 
                 continue;
             }
+
+            $to_date_blank    = $source['to_date'] === null || (string) $source['to_date'] === '';
+            $indefinite_lease = (int) ($source['indefinite_lease'] ?? 0) === 1;
+
+            if ($to_date_blank || $indefinite_lease) {
+                //became (or stayed) an owner assignment: never write a NULL
+                //ends_at, the same rule importRoomBookings() follows on
+                //first import. Left exactly as it is.
+                continue;
+            }
+
+            $current_assets_id = (int) ($source['assets_id'] ?? 0);
+            $new_spaces_id      = $room_map[$current_assets_id] ?? null;
+            //the room moved to one not in Spaces: never fall back to a
+            //guess, and never null a NOT NULL column — leave spaces_id
+            //exactly as it is, the same as the import never reading this
+            //booking at all.
+            $spaces_id = $new_spaces_id ?? (int) $spaces['spaces_id'];
 
             $deleted       = (int) ($source['deleted'] ?? 0);
             $deny_reason   = trim((string) ($source['deny_reason'] ?? ''));
@@ -486,30 +626,124 @@ class Importer
                 default                                 => 'booked',
             };
 
-            $changed = $status !== (string) $spaces['status']
+            $approved_by = $authorized > 0 ? $authorized : null;
+            $deny_value  = $deny_reason !== '' ? $deny_reason : null;
+
+            $existing_approved_by = $spaces['approved_by'] !== null ? (int) $spaces['approved_by'] : null;
+            $existing_deny_reason = ($spaces['deny_reason'] !== null && (string) $spaces['deny_reason'] !== '') ? (string) $spaces['deny_reason'] : null;
+
+            $changed = $spaces_id !== (int) $spaces['spaces_id']
+                || $status !== (string) $spaces['status']
                 || (string) $source['from_date'] !== (string) $spaces['starts_at']
-                || (string) $source['to_date'] !== (string) $spaces['ends_at'];
+                || (string) $source['to_date'] !== (string) $spaces['ends_at']
+                || $approved_by !== $existing_approved_by
+                || $deny_value !== $existing_deny_reason
+                || $deleted !== (int) $spaces['deleted'];
 
             if (!$changed) {
                 continue;
             }
 
             if ($db->update(
-                'UPDATE spaces_bookings SET starts_at = :starts_at, ends_at = :ends_at, status = :status, deny_reason = :deny_reason
+                'UPDATE spaces_bookings SET spaces_id = :spaces_id, starts_at = :starts_at, ends_at = :ends_at,
+                        status = :status, approved_by = :approved_by, deny_reason = :deny_reason, deleted = :deleted
                   WHERE spaces_bookings_id = :id',
                 [
+                    'spaces_id'   => $spaces_id,
                     'starts_at'   => $source['from_date'],
                     'ends_at'     => $source['to_date'],
                     'status'      => $status,
-                    'deny_reason' => $deny_reason !== '' ? $deny_reason : null,
+                    'approved_by' => $approved_by,
+                    'deny_reason' => $deny_value,
+                    'deleted'     => $deleted,
                     'id'          => $new_id,
                 ]
             )) {
                 $updated++;
+            } else {
+                $this->reportReconcileWriteProblem('The booking of ' . $this->roomLabel($spaces_id), $problems);
             }
         }
 
         return $updated;
+    }
+
+    /**
+     * Important 1 (re-review, Fix round 4): a read that cannot fail
+     * quietly. DB::select() answers [] on a genuine statement error the
+     * same way it does for "no rows" (the error itself only ever lands in
+     * $db->error_array, never thrown), so reconcile reading a failed SELECT
+     * as "the source row is gone" would otherwise cancel a booking it
+     * simply could not read. Mirrors Switchover::readChecked() exactly —
+     * same technique, a different class, since Importer and Switchover
+     * share no base class to hang one copy on.
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function readChecked(string $sql, string $step, array $bind = []): array
+    {
+        $db = $this->core->db;
+        $before = $db->error_array;
+        $db->error_array = null;
+
+        try {
+            $rows = $db->select($sql, $bind);
+            $failed = !empty($db->error_array);
+        } finally {
+            $now = $db->error_array;
+            $db->error_array = $before === null && $now === null ? null : array_replace($before ?? [], $now ?? []);
+        }
+
+        if ($failed) {
+            throw new \RuntimeException("could not read a row needed to {$step}");
+        }
+
+        return is_array($rows) ? $rows : [];
+    }
+
+    /**
+     * $ids, read from $table in one or a few chunked `IN (...)` reads
+     * (RECONCILE_CHUNK_SIZE at a time) rather than one per id — the "about
+     * 12,000 queries per run" Important 4 names. Every chunk goes through
+     * readChecked(), so a failure on any one of them stops the whole read
+     * rather than silently returning a partial list.
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function selectByIds(string $table, string $id_column, array $ids, string $columns, string $step): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+        if ($ids === []) {
+            return [];
+        }
+
+        $rows = [];
+        foreach (array_chunk($ids, self::RECONCILE_CHUNK_SIZE) as $chunk) {
+            [$in_sql, $in_params] = $this->inClause($chunk, 'id');
+            $rows = array_merge($rows, $this->readChecked(
+                "SELECT {$columns} FROM {$table} WHERE {$id_column} IN ({$in_sql})",
+                $step,
+                $in_params
+            ));
+        }
+
+        return $rows;
+    }
+
+    /** @param list<string> $problems */
+    private function reportReadProblem(string $message, array &$problems): void
+    {
+        $sentence = "{$message}; nothing was changed.";
+        $problems[] = $sentence;
+        $this->hard_failures[] = $sentence;
+    }
+
+    /** @param list<string> $problems */
+    private function reportReconcileWriteProblem(string $subject, array &$problems): void
+    {
+        $message = "{$subject} could not be updated to match its source and was left for next time.";
+        $problems[] = $message;
+        $this->hard_failures[] = $message;
     }
 
     /**
