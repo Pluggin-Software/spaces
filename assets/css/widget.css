@@ -73,3 +73,17 @@
     margin: 0;
     color: #6c757d;
 }
+
+/* visually hidden, still read: the full date a screen reader hears beside
+   the short one. The dashboard loads only this file, never styles.css. */
+.es_sp_sr {
+    position: absolute !important;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}

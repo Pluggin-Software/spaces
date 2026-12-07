@@ -28,4 +28,18 @@ final class WidgetFrameTest extends TestCase
             $this->assertDoesNotMatchRegularExpression('/\bbtn\b/', $m[1], 'a header action is a .dw-action, not a .btn');
         }
     }
+
+    /**
+     * The dashboard loads widget.css alone, so a class the widget uses to
+     * hide text must be hidden there too: without it the full date showed
+     * beside the short one ("Mon Dec 8Monday, December 8"; Kevin, 12-07).
+     */
+    public function testTheWidgetHidesItsScreenReaderTextWithItsOwnStylesheet(): void
+    {
+        $twig = (string) file_get_contents(dirname(__DIR__) . '/assets/templates/widget.twig');
+        $css  = (string) file_get_contents(dirname(__DIR__) . '/assets/css/widget.css');
+
+        $this->assertStringContainsString('class="es_sp_sr"', $twig);
+        $this->assertMatchesRegularExpression('/\.es_sp_sr\s*\{[^}]*clip:\s*rect\(0,\s*0,\s*0,\s*0\)/', $css, 'widget.css does not hide .es_sp_sr');
+    }
 }
