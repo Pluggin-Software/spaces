@@ -1082,6 +1082,129 @@ final class ImporterTest extends TestCase
         self::assertSame(0, (int) $this->rows('SELECT COUNT(*) AS n FROM spaces_bookings')[0]['n']);
     }
 
+    /* =====================================================================
+     * RECONCILIATION (Important 2, final review): a row already mapped is
+     * reconciled against its current source on every run, since Desk
+     * Reservations and Checkout stay the live record until Switch.
+     * ================================================================== */
+
+    public function testReconcileCancelsADeskBookingHardDeletedAtTheSource(): void
+    {
+        $this->drDesk(1, '0101', 'A');
+        $this->drBooking(10, desk: 1, user: 28, date: $this->workday(3));
+        $this->importer()->run(null, '');
+
+        $new_id = (int) $this->rows("SELECT new_id FROM spaces_import_map WHERE source = 'desk_booking' AND old_id = 10")[0]['new_id'];
+        self::assertSame('booked', $this->rows("SELECT status FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0]['status']);
+
+        //canceled at the source: DeskReservations has no deleted column, so
+        //cancelling there is a hard DELETE.
+        $this->db->delete('DELETE FROM DeskReservations WHERE DeskReservations_id = :id', ['id' => 10]);
+
+        $second = $this->importer()->run(null, '');
+
+        self::assertSame(1, $second['reconciled']['desk_booking']);
+        $row = $this->rows("SELECT status, slot_key FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0];
+        self::assertSame('canceled', $row['status']);
+        self::assertNull($row['slot_key']);
+        self::assertStringContainsString('Updated 1 booking that changed since the last run.', implode(' ', $second['problems']));
+    }
+
+    public function testReconcileTakesANewTimeForARoomBookingMovedAtTheSource(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->asset(7, 3, 'Board Room');
+        $day = $this->workday(6);
+        $this->checkoutRow(100, assets: 7, from: "$day 09:00:00", to: "$day 10:00:00");
+        $this->importer()->run(3, '');
+
+        $new_id = (int) $this->rows("SELECT new_id FROM spaces_import_map WHERE source = 'room_booking' AND old_id = 100")[0]['new_id'];
+
+        //moved at the source, in Checkout.
+        $this->db->update(
+            'UPDATE asset_checkout SET from_date = :f, to_date = :t WHERE asset_checkout_id = 100',
+            ['f' => "$day 13:00:00", 't' => "$day 14:00:00"]
+        );
+
+        $second = $this->importer()->run(3, '');
+
+        self::assertSame(1, $second['reconciled']['room_booking']);
+        $row = $this->rows("SELECT starts_at, ends_at, status FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0];
+        self::assertSame("$day 13:00:00", $row['starts_at']);
+        self::assertSame("$day 14:00:00", $row['ends_at']);
+        self::assertSame('booked', $row['status']);
+    }
+
+    public function testReconcileCancelsARoomBookingCanceledAtTheSource(): void
+    {
+        $this->assetType(3, 'Conference Rooms');
+        $this->asset(7, 3, 'Board Room');
+        $day = $this->workday(6);
+        $this->checkoutRow(100, assets: 7, from: "$day 09:00:00", to: "$day 10:00:00");
+        $this->importer()->run(3, '');
+
+        $new_id = (int) $this->rows("SELECT new_id FROM spaces_import_map WHERE source = 'room_booking' AND old_id = 100")[0]['new_id'];
+
+        //canceled at the source, in Checkout: deleted = 1.
+        $this->db->update('UPDATE asset_checkout SET deleted = 1 WHERE asset_checkout_id = 100', []);
+
+        $second = $this->importer()->run(3, '');
+
+        self::assertSame(1, $second['reconciled']['room_booking']);
+        self::assertSame('canceled', $this->rows("SELECT status FROM spaces_bookings WHERE spaces_bookings_id = {$new_id}")[0]['status']);
+    }
+
+    /** An adopted row (never one the importer created) must never be reconciled, even if its source looks gone. */
+    public function testReconcileLeavesAnAdoptedRowUntouched(): void
+    {
+        $new_id = (int) $this->db->insert(
+            "INSERT INTO spaces (kind, name, approval, plan_id, deleted) VALUES ('desk', '', 'never', 1, 0)",
+            [],
+            true
+        );
+        $booking_id = (int) $this->db->insert(
+            "INSERT INTO spaces_bookings (spaces_id, user_id, submitter_user_id, starts_at, ends_at, status, deleted)
+             VALUES (:spaces_id, 28, 28, '2026-01-01 00:00:00', '2026-01-01 23:59:00', 'booked', 0)",
+            ['spaces_id' => $new_id],
+            true
+        );
+        $this->insertRow('spaces_import_map', [
+            'source'      => 'desk_booking',
+            'old_id'      => 999,
+            'new_id'      => $booking_id,
+            'imported_at' => '2026-01-01 00:00:00',
+            'adopted'     => 1,
+        ]);
+        // old_id 999 does not exist in DeskReservations — "gone", exactly
+        // like a hard-deleted booking, but this map row is adopted.
+
+        $result = $this->importer()->run(null, '');
+
+        self::assertSame(0, $result['reconciled']['desk_booking']);
+        self::assertSame('booked', $this->rows("SELECT status FROM spaces_bookings WHERE spaces_bookings_id = {$booking_id}")[0]['status']);
+    }
+
+    /** A booking made natively in Spaces (no map row at all) is never read, let alone written, by reconcile(). */
+    public function testReconcileLeavesASpacesNativeBookingUntouched(): void
+    {
+        $spaces_id = (int) $this->db->insert(
+            "INSERT INTO spaces (kind, name, approval, plan_id, deleted) VALUES ('room', 'Native Room', 'overnight', 1, 0)",
+            [],
+            true
+        );
+        $booking_id = (int) $this->db->insert(
+            "INSERT INTO spaces_bookings (spaces_id, user_id, submitter_user_id, starts_at, ends_at, status, deleted)
+             VALUES (:spaces_id, 28, 28, '2026-01-01 09:00:00', '2026-01-01 10:00:00', 'booked', 0)",
+            ['spaces_id' => $spaces_id],
+            true
+        );
+
+        $result = $this->importer()->run(null, '');
+
+        self::assertSame(0, $result['reconciled']['room_booking']);
+        self::assertSame('booked', $this->rows("SELECT status FROM spaces_bookings WHERE spaces_bookings_id = {$booking_id}")[0]['status']);
+    }
+
     /** Fix round 1 minor: the room-type picker's count names what it counts ("assets"), not "rooms" on every type regardless of what it turns out to hold. */
     public function testRoutImportPickerLabelsCountAssetsNotRooms(): void
     {

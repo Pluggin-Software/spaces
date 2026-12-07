@@ -263,6 +263,8 @@ class Importer
 
         $added['room_booking'] = $this->importRoomBookings($problems);
 
+        $reconciled = $this->reconcile($problems);
+
         $this->importSettings();
         $this->saveChoice($room_type_id, $room_calendar);
 
@@ -272,9 +274,202 @@ class Importer
             'added'        => $added,
             'total'        => $this->totals(),
             'roles'        => $roles,
+            'reconciled'   => $reconciled,
             'problems'     => $problems,
             'had_previous' => $had_previous,
         ];
+    }
+
+    /**
+     * Important 2 (final review): a row already mapped is never revisited
+     * by importDeskBookings()/importRoomBookings() above, which both skip
+     * any old_id already in the map — so a booking that changed at its
+     * SOURCE after an earlier Bring in (the rollout checklist's "check them
+     * side by side" gap) stayed stale in Spaces until Switch rewrote
+     * Meetings to point at it. Until Switch, Desk Reservations and Checkout
+     * are the live record, so for every already-mapped booking the source
+     * wins: reconciled here, in run()'s own re-run — the same re-run Switch
+     * already performs as its first step — so a plain "Bring in" re-run
+     * reconciles too (decided: that is fine, since the source always wins
+     * either way).
+     *
+     * Only ever touches a row the map says the IMPORTER created
+     * (`adopted = 0`): an `adopted` row (a holiday or off-site day that
+     * landed on one already in Spaces) and a row made natively in Spaces
+     * (no map row at all) are never read here, let alone written.
+     *
+     * DeskReservations has no `deleted` column (root CLAUDE.md,
+     * "DeskReservations has no deleted column"), so a canceled desk booking
+     * there is a hard DELETE: gone entirely is exactly what "canceled at
+     * the source" looks like. A Checkout room booking is soft-deleted, so
+     * its current `deleted`/`deny_reason`/`requires_auth` columns are read
+     * the same way importRoomBookings() itself reads them, and its times
+     * are re-copied from from_date/to_date — the Spaces copy takes the
+     * source's current times and status rather than the ones it was
+     * imported with.
+     *
+     * These writes update the importer's OWN rows (the very spaces_bookings
+     * copies run() already created) — never undone by Rollback any more
+     * than the rest of the importer's own rows are (root CLAUDE.md,
+     * "Rollback undoes the Switch only... never the importer's own rows").
+     *
+     * @param list<string> $problems
+     * @return array{desk_booking: int, room_booking: int}
+     */
+    private function reconcile(array &$problems): array
+    {
+        $counts = [
+            'desk_booking' => $this->reconcileDeskBookings(),
+            'room_booking' => $this->reconcileRoomBookings(),
+        ];
+
+        $total = $counts['desk_booking'] + $counts['room_booking'];
+
+        if ($total > 0) {
+            $problems[] = 'Updated ' . number_format($total) . ' ' . ($total === 1 ? 'booking' : 'bookings')
+                . ' that changed since the last run.';
+        }
+
+        return $counts;
+    }
+
+    /**
+     * Cancels a mapped desk booking's Spaces copy when its DeskReservations
+     * row is gone (a hard DELETE there — DeskReservations has no `deleted`
+     * column, root CLAUDE.md). The desk day itself never moves at the
+     * source (DeskReservations has no concept of changing a booking's
+     * date), so cancellation is the only drift to reconcile here.
+     */
+    private function reconcileDeskBookings(): int
+    {
+        $db = $this->core->db;
+        $canceled = 0;
+
+        foreach ($db->select(
+            "SELECT old_id, new_id FROM spaces_import_map WHERE source = 'desk_booking' AND new_id > 0 AND adopted = 0"
+        ) ?: [] as $map_row) {
+            $old_id = (int) $map_row['old_id'];
+            $new_id = (int) $map_row['new_id'];
+
+            $still_there = $db->select(
+                'SELECT 1 FROM DeskReservations WHERE DeskReservations_id = :id',
+                ['id' => $old_id],
+                true
+            );
+
+            if ($still_there) {
+                continue;
+            }
+
+            $spaces = $db->select(
+                'SELECT status FROM spaces_bookings WHERE spaces_bookings_id = :id',
+                ['id' => $new_id],
+                true
+            );
+
+            if (!$spaces || (string) $spaces['status'] === 'canceled') {
+                continue;
+            }
+
+            if ($db->update(
+                "UPDATE spaces_bookings SET status = 'canceled', slot_key = NULL WHERE spaces_bookings_id = :id",
+                ['id' => $new_id]
+            )) {
+                $canceled++;
+            }
+        }
+
+        return $canceled;
+    }
+
+    /**
+     * Refreshes a mapped room booking's Spaces copy from its current
+     * Checkout row: canceled when the source is gone, deleted or canceled;
+     * otherwise its status (recomputed exactly as importRoomBookings()
+     * computes it on the way in) and its starts_at/ends_at, so a room
+     * booking moved in Checkout after Bring in takes its new times in
+     * Spaces too. Written only when something actually changed.
+     */
+    private function reconcileRoomBookings(): int
+    {
+        $db = $this->core->db;
+        $updated = 0;
+
+        foreach ($db->select(
+            "SELECT old_id, new_id FROM spaces_import_map WHERE source = 'room_booking' AND new_id > 0 AND adopted = 0"
+        ) ?: [] as $map_row) {
+            $old_id = (int) $map_row['old_id'];
+            $new_id = (int) $map_row['new_id'];
+
+            $spaces = $db->select(
+                'SELECT starts_at, ends_at, status FROM spaces_bookings WHERE spaces_bookings_id = :id',
+                ['id' => $new_id],
+                true
+            );
+
+            if (!$spaces) {
+                continue;
+            }
+
+            $source = $db->select(
+                'SELECT deleted, deny_reason, requires_auth, authorized_user_id, from_date, to_date
+                   FROM asset_checkout WHERE asset_checkout_id = :id',
+                ['id' => $old_id],
+                true
+            );
+
+            if (!$source) {
+                //gone entirely at the source: as canceled as a deleted row.
+                if ((string) $spaces['status'] === 'canceled') {
+                    continue;
+                }
+
+                if ($db->update(
+                    "UPDATE spaces_bookings SET status = 'canceled' WHERE spaces_bookings_id = :id",
+                    ['id' => $new_id]
+                )) {
+                    $updated++;
+                }
+
+                continue;
+            }
+
+            $deleted       = (int) ($source['deleted'] ?? 0);
+            $deny_reason   = trim((string) ($source['deny_reason'] ?? ''));
+            $requires_auth = (int) ($source['requires_auth'] ?? 0);
+            $authorized    = (int) ($source['authorized_user_id'] ?? 0);
+
+            $status = match (true) {
+                $deleted === 1                         => 'canceled',
+                $deny_reason !== ''                    => 'denied',
+                $requires_auth > 0 && $authorized <= 0  => 'pending',
+                default                                 => 'booked',
+            };
+
+            $changed = $status !== (string) $spaces['status']
+                || (string) $source['from_date'] !== (string) $spaces['starts_at']
+                || (string) $source['to_date'] !== (string) $spaces['ends_at'];
+
+            if (!$changed) {
+                continue;
+            }
+
+            if ($db->update(
+                'UPDATE spaces_bookings SET starts_at = :starts_at, ends_at = :ends_at, status = :status, deny_reason = :deny_reason
+                  WHERE spaces_bookings_id = :id',
+                [
+                    'starts_at'   => $source['from_date'],
+                    'ends_at'     => $source['to_date'],
+                    'status'      => $status,
+                    'deny_reason' => $deny_reason !== '' ? $deny_reason : null,
+                    'id'          => $new_id,
+                ]
+            )) {
+                $updated++;
+            }
+        }
+
+        return $updated;
     }
 
     /**
