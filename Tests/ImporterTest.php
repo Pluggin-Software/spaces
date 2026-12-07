@@ -890,6 +890,68 @@ final class ImporterTest extends TestCase
         self::assertSame(0, (int) $this->rows("SELECT COUNT(*) AS n FROM spaces_import_map WHERE source = 'role_grant'")[0]['n']);
     }
 
+    /**
+     * Important 4 (final review): a role grant whose own map row fails to
+     * insert used to roll back with no problem line at all. It must now
+     * report a plain line AND count as a hard failure, so Switchover can
+     * tell a genuine failure apart from a merely informational line.
+     */
+    public function testARoleGrantFailureReportsAProblemAndCountsAsAHardFailure(): void
+    {
+        $this->expects_db_errors = true;
+        $this->drRoles();
+        $this->grant(41, 50); // [Desk Reservations] Admin holder
+        $this->failInsertsInto('spaces_import_map', 'source', 'role_grant');
+
+        $result = $this->importer()->run(null, '');
+
+        self::assertNotEmpty(array_filter(
+            $result['problems'],
+            static fn (string $p): bool => str_contains($p, 'Could not grant a Spaces role')
+        ));
+        self::assertNotEmpty(array_filter(
+            $result['hard_failures'],
+            static fn (string $p): bool => str_contains($p, 'Could not grant a Spaces role')
+        ));
+    }
+
+    /** A claimed-but-stuck row (an earlier run that never finished) must count as a hard failure, not merely a problem line. */
+    public function testAClaimStuckByAnEarlierRunCountsAsAHardFailure(): void
+    {
+        $this->expects_db_errors = true;
+        $this->insertRow('DeskReservations_desks', ['DeskReservations_desks_id' => 1, 'room_number' => '0101', 'desk_number' => 'A']);
+        $this->insertRow('spaces_import_map', ['source' => 'desk', 'old_id' => 1, 'new_id' => 0, 'imported_at' => date('Y-m-d H:i:s'), 'adopted' => 0]);
+
+        $result = $this->importer()->run(null, '');
+
+        self::assertNotEmpty(array_filter(
+            $result['hard_failures'],
+            static fn (string $p): bool => str_contains($p, 'claimed by an earlier run that never finished')
+        ));
+    }
+
+    /** A plain informational line (a collision imported as canceled) must never count as a hard failure. */
+    public function testACollisionProblemIsNotAHardFailure(): void
+    {
+        $this->drDesk(1, '0101', 'A');
+        $this->importer()->run(null, '');
+        $new_desk_id = $this->importer()->mapped('desk', 1);
+
+        $date = $this->workday(5);
+        [$starts_at, $ends_at] = DeskBookings::day_bounds($date);
+        $this->db->insert(
+            'INSERT INTO spaces_bookings (spaces_id, submitter_user_id, starts_at, ends_at, status, slot_key)
+             VALUES (:id, 28, :s, :e, \'booked\', :slot)',
+            ['id' => $new_desk_id, 's' => $starts_at, 'e' => $ends_at, 'slot' => DeskBookings::slot_key($new_desk_id, $date)]
+        );
+        $this->drBooking(10, desk: 1, user: 28, date: $date);
+
+        $result = $this->importer()->run(null, '');
+
+        self::assertNotEmpty($result['problems']);
+        self::assertSame([], $result['hard_failures']);
+    }
+
     /* =====================================================================
      * FIX ROUND 1, FINDING I4: THE MISSING TESTS
      * ================================================================== */

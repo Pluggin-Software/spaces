@@ -48,6 +48,15 @@ use estuaries_modules\Checkout\Checkout;
  * a try/catch that rolls back before rethrowing. oldPageUserIds() counts
  * only published pages (an unpublished Desk Reservations page grants
  * nobody, even with blank roles).
+ *
+ * FIX ROUND 3 (final whole-build review, Important 2/4): run() reconciles
+ * every already-mapped booking against its current source every run
+ * (reconcile(), below — Desk Reservations and Checkout stay the live
+ * record until Switch), and every genuine failure — a claim stuck, a row
+ * that could not be brought in, a transaction that could not start, or a
+ * role grant that failed — is now also collected in hardFailures(), apart
+ * from a merely informational $problems line, so Switchover can stop
+ * before its own Step 2 rather than carry on as if nothing had gone wrong.
  */
 class Importer
 {
@@ -90,8 +99,34 @@ class Importer
      */
     private const ROOM_CALENDAR_SET_SETTING = 'spaces_room_calendar_set';
 
+    /**
+     * Important 4 (final review): the SUBSET of a run's $problems that mean
+     * a row or a grant genuinely did not happen — a claim stuck by an
+     * earlier run, a row that could not be brought in, a transaction that
+     * could not even start, or a role grant that failed — as opposed to a
+     * merely informational line (a collision imported as canceled, an
+     * owner assignment left out, a reconcile count). Reset at the start of
+     * every run() and added to by claimedInsert(), reportTransactionProblem()
+     * and grantOne() — including grantOne() calls Switchover makes directly
+     * for the Spaces User grants at Switch, since this is the SAME Importer
+     * instance Switchover holds. Switchover reads hardFailures() after both
+     * its own Step 1 calls (the import re-run AND the Spaces User grants)
+     * to decide whether to stop before Step 2 rather than carry on with
+     * Desk Reservations and Checkout no longer the live record over a
+     * booking or a grant that never actually happened.
+     *
+     * @var list<string>
+     */
+    private array $hard_failures = [];
+
     public function __construct(private Core $core)
     {
+    }
+
+    /** @return list<string> */
+    public function hardFailures(): array
+    {
+        return $this->hard_failures;
     }
 
     /**
@@ -235,7 +270,7 @@ class Importer
      * granting a role is idempotent and a role granted since the last run
      * deserves the same pass.
      *
-     * @return array{added: array<string,int>, total: array<string,int>, roles: int, problems: list<string>, had_previous: bool}
+     * @return array{added: array<string,int>, total: array<string,int>, roles: int, reconciled: array{desk_booking:int, room_booking:int}, problems: list<string>, hard_failures: list<string>, had_previous: bool}
      */
     public function run(?int $room_type_id, string $room_calendar): array
     {
@@ -248,6 +283,10 @@ class Importer
             [],
             true
         );
+
+        // Important 4 (final review): reset for this run; claimedInsert(),
+        // reportTransactionProblem() and grantOne() add to it as they go.
+        $this->hard_failures = [];
 
         $added = array_fill_keys(self::SOURCES, 0);
         $problems = [];
@@ -271,12 +310,13 @@ class Importer
         $roles = $this->grantRoles($problems);
 
         return [
-            'added'        => $added,
-            'total'        => $this->totals(),
-            'roles'        => $roles,
-            'reconciled'   => $reconciled,
-            'problems'     => $problems,
-            'had_previous' => $had_previous,
+            'added'         => $added,
+            'total'         => $this->totals(),
+            'roles'         => $roles,
+            'reconciled'    => $reconciled,
+            'problems'      => $problems,
+            'hard_failures' => $this->hard_failures,
+            'had_previous'  => $had_previous,
         ];
     }
 
@@ -1202,6 +1242,15 @@ class Importer
      * claimedInsert() (Fix round 2 finding N3), rather than silently
      * granting nothing.
      *
+     * Important 4 (final review): the urlu_id insert failing and the map
+     * insert/commit failing used to roll back silently, with no problem
+     * line at all — a grant could fail and nobody would know. Both now
+     * report a plain line and count as a hard failure, the same as a
+     * claimedInsert() row that could not be brought in — Switchover reads
+     * hardFailures() (this is the SAME Importer instance it calls
+     * grantOne() through for its own Spaces User grants at Switch) to stop
+     * before Step 2 rather than carry on over a grant that never happened.
+     *
      * @param list<string> $problems
      */
     public function grantOne(int $user_id, int $role_id, array &$problems, string $source = 'role_grant'): int
@@ -1235,6 +1284,7 @@ class Importer
 
         if ($urlu_id <= 0) {
             $db->roll_back();
+            $this->reportGrantProblem($user_id, $problems);
 
             return 0;
         }
@@ -1244,11 +1294,20 @@ class Importer
             ['source' => $source, 'old_id' => $urlu_id, 'new_id' => $role_id, 'at' => date('Y-m-d H:i:s')]
         ) || !$db->commit()) {
             $db->roll_back();
+            $this->reportGrantProblem($user_id, $problems);
 
             return 0;
         }
 
         return 1;
+    }
+
+    /** @param list<string> $problems */
+    private function reportGrantProblem(int $user_id, array &$problems): void
+    {
+        $message = "Could not grant a Spaces role to user #{$user_id}.";
+        $problems[] = $message;
+        $this->hard_failures[] = $message;
     }
 
     /**
@@ -1330,7 +1389,9 @@ class Importer
                 );
 
                 if ($stuck && (int) $stuck['new_id'] <= 0) {
-                    $problems[] = "{$subject} was claimed by an earlier run that never finished.";
+                    $message = "{$subject} was claimed by an earlier run that never finished.";
+                    $problems[] = $message;
+                    $this->hard_failures[] = $message;
                 }
             }
 
@@ -1351,7 +1412,9 @@ class Importer
             $db->roll_back();
 
             if ($subject !== null) {
-                $problems[] = "{$subject} could not be brought in and was left for next time.";
+                $message = "{$subject} could not be brought in and was left for next time.";
+                $problems[] = $message;
+                $this->hard_failures[] = $message;
             }
 
             return null;
@@ -1364,7 +1427,9 @@ class Importer
             $db->roll_back();
 
             if ($subject !== null) {
-                $problems[] = "{$subject} could not be brought in and was left for next time.";
+                $message = "{$subject} could not be brought in and was left for next time.";
+                $problems[] = $message;
+                $this->hard_failures[] = $message;
             }
 
             return null;
@@ -1373,13 +1438,21 @@ class Importer
         return $new_id;
     }
 
-    /** One problem line for a begin_transaction() failure, added at most once per run (Fix round 2 finding N3) rather than once per row. */
+    /**
+     * One problem line for a begin_transaction() failure, added at most
+     * once per run (Fix round 2 finding N3) rather than once per row —
+     * and a hard failure (Important 4, final review): nothing changed,
+     * which is exactly what must stop Switch before Step 2.
+     */
     private function reportTransactionProblem(array &$problems): void
     {
         $message = 'the import could not start a transaction; nothing was changed.';
 
         if (!in_array($message, $problems, true)) {
             $problems[] = $message;
+        }
+        if (!in_array($message, $this->hard_failures, true)) {
+            $this->hard_failures[] = $message;
         }
     }
 
