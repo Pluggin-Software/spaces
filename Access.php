@@ -84,6 +84,29 @@ final class Access
         return Authentication::visible_to($this->roles(), explode(',', $roles)) || $this->is_admin();
     }
 
+    /**
+     * May this person cancel a booking that belongs to $user_id (its own
+     * person) or was submitted by $submitter_user_id (how a guest's
+     * booking is owned -- a guest has no account to sign in and cancel
+     * their own with)? An admin may cancel anyone's. Minor 5, final
+     * review (Kevin, 2026-12-07, "Own bookings only" -- the rule
+     * cancel_booking() already followed for the generic cancel path, and
+     * add_desk_booking()'s give-up click now follows too, replacing Desk
+     * Reservations' 2026-10-16 "anyone signed in may cancel for a
+     * colleague" decision).
+     */
+    public function may_cancel(?int $user_id, ?int $submitter_user_id = null): bool
+    {
+        if ($this->is_admin()) {
+            return true;
+        }
+
+        $me = $this->me();
+
+        return ($user_id !== null && $user_id > 0 && $user_id === $me)
+            || ($submitter_user_id !== null && $submitter_user_id > 0 && $submitter_user_id === $me);
+    }
+
     /** The resolved id for a role name, or 0 when it is not in $role_ids (is_allowed() then simply ignores it). */
     private function role_id(string $role_name): int
     {

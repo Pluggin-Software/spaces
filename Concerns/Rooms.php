@@ -251,11 +251,12 @@ trait Rooms
             return $this->json(['ok' => false, 'message' => 'That booking could not be found.']);
         }
 
-        //access()->is_admin(), not the constructor's cached $this->is_admin
-        //(Concerns\Plan's own rule): a handler cannot depend on who the
-        //session said the constructor was.
-        $me = $this->access()->me();
-        if (!$this->access()->is_admin() && (int) ($row['user_id'] ?? 0) !== $me && (int) ($row['submitter_user_id'] ?? 0) !== $me) {
+        //Access::may_cancel() (Minor 5, final review): the booking's own
+        //person, its submitter, or an admin -- access()->is_admin(), not
+        //the constructor's cached $this->is_admin (Concerns\Plan's own
+        //rule), since a handler cannot depend on who the session said the
+        //constructor was.
+        if (!$this->access()->may_cancel((int) ($row['user_id'] ?? 0), (int) ($row['submitter_user_id'] ?? 0))) {
             return $this->json(['ok' => false, 'message' => 'You may not cancel that booking.']);
         }
 

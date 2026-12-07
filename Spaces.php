@@ -529,14 +529,19 @@ class Spaces extends Modules implements ModulesInterface
      * give up the booking held on it. Moved line for line from Desk
      * Reservations' add_room_reservation(); the posted desk is spaces_id.
      *
-     * Anyone who may use Spaces may book or cancel for a colleague — that
-     * is what the "Who is this reservation for?" picker is for, by
-     * decision 2026-10-16 — so the gate is may_use(), then may_book() for
-     * the desk itself. The constructor's authenticator_roles_redirect() is
-     * not one: on an ajax post it sets a 401 header and returns. Every
-     * answer is JSON, which is what the page reads: booking_answer(),
-     * need_hours (off-site that day: when will they be at the desk?) or
-     * signed_out.
+     * Anyone who may use Spaces may book FOR a colleague -- that is what
+     * the "Who is this reservation for?" picker is for -- so the gate for
+     * booking is may_use(), then may_book() for the desk itself.
+     * Cancelling is narrower (Minor 5, final review, Kevin 2026-12-07,
+     * "Own bookings only" -- this replaces Desk Reservations' 2026-10-16
+     * "anyone signed in may book or cancel for a colleague" decision):
+     * the SIGNED-IN caller must be the booking's own person, its
+     * submitter, or an admin (Access::may_cancel()), checked below for
+     * every row before anything is written. The constructor's
+     * authenticator_roles_redirect() is not a gate on its own: on an ajax
+     * post it sets a 401 header and returns. Every answer is JSON, which
+     * is what the page reads: booking_answer(), need_hours (off-site that
+     * day: when will they be at the desk?) or signed_out.
      */
     public function add_desk_booking($get = [], $post = []): string
     {
@@ -600,7 +605,20 @@ class Spaces extends Modules implements ModulesInterface
         $holding_this = array_values(array_filter($mine, fn ($r) => (int) $r['spaces_id'] === $clicked));
 
         if (!$want_add) {
-            //A click on a desk you hold gives it up.
+            //A click on a desk you hold gives it up. Minor 5 (final
+            //review, Kevin 2026-12-07, "Own bookings only"): the SIGNED-IN
+            //caller, not $who (who may be a colleague selected in the
+            //picker), must own the booking, have submitted it, or be an
+            //admin -- the same rule cancel_booking() already applies to
+            //the generic cancel path (Access::may_cancel()). Checked for
+            //every row before anything is written, so a refusal changes
+            //nothing at all.
+            foreach ($holding_this as $rs) {
+                if (!$this->access()->may_cancel((int) ($rs['user_id'] ?? 0), (int) ($rs['submitter_user_id'] ?? 0))) {
+                    return $this->booking_answer(['text' => 'You may not cancel that booking.', 'type' => 'error'], $posted, $date);
+                }
+            }
+
             $removal_failed = false;
             foreach ($holding_this as $rs) {
                 if (!$bookings->cancel((int) $rs['spaces_bookings_id'])) {

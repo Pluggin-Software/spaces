@@ -374,6 +374,34 @@ final class DeskBookingTest extends TestCase
         self::assertSame('That booking had already been removed.', $this->book($desk, $this->workday(5), false)['message']['text']);
     }
 
+    /** Minor 5 (final review, Kevin 12-07): cancel is for the booking's own person, its submitter, or an admin. */
+    public function testCancelingSomeoneElsesBookingLeavesItAlone(): void
+    {
+        $desk = $this->desk('0101', 'A');
+        $day  = $this->workday(5);
+        $this->deskBooking($desk, 30, $day);
+
+        $out = $this->book($desk, $day, false, ['user_id' => 30]);
+
+        self::assertSame('error', $out['message']['type']);
+        self::assertSame([], $this->calendar->calls, 'nothing was released');
+        self::assertSame([['status' => 'booked']], $this->rows('SELECT status FROM spaces_bookings'));
+    }
+
+    /** An admin may still cancel a colleague's booking (Minor 5). */
+    public function testAnAdminMayStillCancelSomeoneElsesBooking(): void
+    {
+        $this->actAs(28, [3, 900]); // [Spaces] Admin
+        $desk = $this->desk('0101', 'A');
+        $day  = $this->workday(5);
+        $this->deskBooking($desk, 30, $day, ['google_event_id' => null]);
+
+        $out = $this->book($desk, $day, false, ['user_id' => 30]);
+
+        self::assertSame('Reservation Removed', $out['message']['text']);
+        self::assertSame([['status' => 'canceled', 'slot_key' => null]], $this->rows('SELECT status, slot_key FROM spaces_bookings'));
+    }
+
     /** The strip's Cancel can be for a desk an admin has since removed. */
     public function testABookingOnARemovedDeskCanStillBeCanceled(): void
     {

@@ -267,6 +267,11 @@ trait Desks
                 $bookings[$date][$desk_id] = [
                     'user_id'           => $external ? null : $holder,
                     'users_external_id' => $external ? (int) $reserve['users_external_id'] : null,
+                    // Minor 5 (final review): carried so desk_view() can
+                    // tell whether the SIGNED-IN viewer (not merely the
+                    // person the grid is drawn for) may cancel this
+                    // particular booking.
+                    'submitter_user_id' => (int) ($reserve['submitter_user_id'] ?? 0),
                     'name'              => $external
                         ? $this->person_name(null, (int) $reserve['users_external_id']) . ' (guest)'
                         : $this->person_name($holder),
@@ -506,6 +511,18 @@ trait Desks
         }
 
         $bookable = !$past && in_array($state, ['free', 'mine'], true);
+
+        // Minor 5 (final review, Kevin 2026-12-07, "Own bookings only"):
+        // 'mine' means the grid is drawn for the PICKER's target person,
+        // not necessarily the signed-in viewer -- the two differ when
+        // viewing/booking for a colleague. Offering a cancel action here
+        // is only ever safe when the viewer could actually use it, so a
+        // held desk the viewer may not cancel (not its own, not its
+        // submitter's, not an admin) is shown but never bookable, the
+        // same as 'taken'.
+        if ($bookable && $state === 'mine' && !$this->access()->may_cancel($held['user_id'] ?? null, $held['submitter_user_id'] ?? null)) {
+            $bookable = false;
+        }
 
         $after = match (true) {
             $state === 'unavailable'     => ': they have an assigned desk.',

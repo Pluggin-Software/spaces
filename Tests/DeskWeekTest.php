@@ -147,6 +147,29 @@ final class DeskWeekTest extends TestCase
         self::assertDoesNotMatchRegularExpression('/\sdisabled[\s>]/', $buttons[$taken['spaces_id']], 'aria-disabled, not disabled: the arrow keys must still reach it');
     }
 
+    /**
+     * Minor 5 (final review, Kevin 12-07, "Own bookings only"): viewing
+     * the week as a colleague must not offer a cancel action on a
+     * booking belonging to someone else. The booking here is Ada's own
+     * (30); the signed-in viewer is Kevin (28, from setUpSpaces()), who
+     * is neither the booking's owner nor its submitter, nor an admin --
+     * so even though the grid is drawn "for Ada" (state 'mine'), Kevin
+     * must not be offered a way to cancel it.
+     */
+    public function testAColleaguesBookingOffersNoCancelToAViewerWhoMayNotCancelIt(): void
+    {
+        $this->person(30, 'Ada', 'Lovelace');
+        $desk = $this->desk('0101', 'A');
+        $day  = $this->days()[0]['date'];
+        $this->deskBooking($desk, 30, $day);
+
+        $html = $this->spaces->week_table($this->days(), ['user_id' => 30]);
+
+        self::assertStringContainsString('Booked for Ada Lovelace', $this->spoken($html));
+        self::assertSame('mine', $this->states($html, $day)[$desk['spaces_id']]);
+        self::assertStringContainsString('aria-disabled="true"', $this->buttons($html, $day)[$desk['spaces_id']]);
+    }
+
     /** Never a named date: a week comfortably in the past, computed from now(). */
     public function testAPastDayHasNothingToPress(): void
     {
