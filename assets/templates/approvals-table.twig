@@ -33,7 +33,7 @@
                 <button type="button" class="btn btn-primary html_element_post onclick" data-targetdiv="{{ targetdiv|e('html_attr') }}" data-useclass="{{ useclass|e('html_attr') }}" data-usemethod="approval_approve" data-spaces_bookings_id="{{ r.spaces_bookings_id|e('html_attr') }}"><i class="fa-solid fa-check" aria-hidden="true"></i> Approve</button>
                 <details class="es_sp_deny">
                     <summary class="btn btn-outline-secondary">Deny…</summary>
-                    <form action="{{ url|e('html_attr') }}" class="ajax_form es_sp_deny_form" data-targetdiv="{{ target|e('html_attr') }}">
+                    <form action="{{ url|e('html_attr') }}" method="post" class="ajax_form es_sp_deny_form" data-targetdiv="{{ target|e('html_attr') }}">
                         {{ csrf_field }}
                         <input type="hidden" name="useclass" value="{{ useclass|e('html_attr') }}">
                         <input type="hidden" name="usemethod" value="approval_deny">

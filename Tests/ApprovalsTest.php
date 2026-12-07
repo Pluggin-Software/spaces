@@ -135,6 +135,24 @@ final class ApprovalsTest extends TestCase
         self::assertLessThan(strpos($html, 'Later booking'), strpos($html, 'Earlier booking'));
     }
 
+    /**
+     * Minor 1 (final review): the Deny form had no method attribute, so it
+     * defaulted to GET while still carrying {{ csrf_field }} — a token
+     * that would land in the URL if the page's own .ajax_form handler ever
+     * failed to intercept the submit.
+     */
+    public function testTheDenyFormPostsRatherThanDefaultingToGet(): void
+    {
+        $room = $this->room('Board Room', ['approval' => 'always']);
+        $this->pendingBooking($room);
+
+        $html = $this->spaces->approvals_table([]);
+
+        self::assertMatchesRegularExpression('/<form\b[^>]*\bclass="ajax_form es_sp_deny_form"[^>]*>/', $html);
+        preg_match('/<form\b[^>]*\bclass="ajax_form es_sp_deny_form"[^>]*>/', $html, $match);
+        self::assertStringContainsString('method="post"', $match[0] ?? '');
+    }
+
     public function testTheApprovalsTableSearchesTheRoomAndThePersonsName(): void
     {
         $room = $this->room('Board Room', ['approval' => 'always']);
